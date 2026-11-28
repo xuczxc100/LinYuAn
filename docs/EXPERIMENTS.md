@@ -29,7 +29,9 @@ Run one seed with the fixed pilot configuration:
 PYTHONPATH=src python -m lyacore.neural.associative_rnn --train-count 256 --test-count 128 --vocab-size 8 --num-pairs 4 --max-delay 6 --hidden-size 32 --epochs 12 --learning-rate 0.003 --seed 2026 --device cpu
 ```
 
-Five runs used model seeds 2026–2030. With this configuration, the episode-seed block is `seed × (train_count + test_count)`; training uses the next 256 seeds and testing the following 128. Thus the five train/test sets do not reuse episode seeds across runs. The same symbol vocabulary is used in every split, so this is not held-out-symbol or out-of-distribution generalization. Results below were produced on CPU with PyTorch 2.14.1+cpu.
+Five runs used model seeds 2026–2030. With this configuration, the episode-seed block is `seed × (train_count + test_count)`; training uses the next 256 seeds and testing the following 128. Thus the five train/test sets do not reuse episode seeds across runs. The same symbol vocabulary is used in every split, so this is not held-out-symbol or out-of-distribution generalization. Results below were reproduced from source revision `e7f3f39692dd786afc2572367526ea1f1083a31d` on CPU with PyTorch 2.14.1+cpu.
+
+To reproduce all five runs, execute the documented CLI once per model seed (2026 through 2030) with the configuration above. Each report includes the exact train/test episode seed ranges.
 
 | Policy | Accuracy by seed | Mean ± sample SD |
 |---|---|---:|
