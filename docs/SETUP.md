@@ -15,7 +15,7 @@ The `ml` optional dependency group records compatible dependency versions, while
 
 ## CUDA / older GPUs
 
-The project pins PyTorch 2.14.1 intentionally, rather than following the newest major automatically. PyTorch's 2.15 release uses CUDA 13.2 by default and CUDA 13.4 alongside it; PyTorch's packaging notice says CUDA 12.6 wheels stop at 2.14 because CUDA 13.x binaries drop Maxwell/Pascal/Volta. NVIDIA lists the GTX 1070 Ti at compute capability 6.1. Thus the 2.14.1 CUDA 12.6 wheel is the compatibility candidate for the proposed GPU, not a verified deployment result. The development host has no NVIDIA GPU, so only the CPU wheel is tested so far.
+The project pins PyTorch 2.14.1 intentionally. NVIDIA lists the GTX 1070 Ti at compute capability 6.1. PyTorch 2.14.1 publishes a CUDA 12.6 wheel; PyTorch's packaging notice states 2.14 is the last prebuilt wheel line for Pascal GPUs, so `cu126` is the compatibility candidate for this card. This is only a package/architecture match: this development host has no NVIDIA GPU, so GPU execution is still unverified. The verified run in this workspace used the CPU wheel.
 
 References:
 

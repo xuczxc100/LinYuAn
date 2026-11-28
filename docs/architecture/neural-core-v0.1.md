@@ -1,6 +1,6 @@
 # Neural Core — Initial Mathematical Design (v0.1 proposal)
 
-Status: proposal for experiments; not yet validated or implemented. This document intentionally starts with a small state-space model instead of asserting a full human-like cognitive architecture.
+Status: provisional proposal for experiments. A separate event-level plasticity prototype now exists in `src/lyacore/neural/plasticity.py`; it should not be assumed to validate or exactly implement these equations.
 
 ## 1. Design objective
 

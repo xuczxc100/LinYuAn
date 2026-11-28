@@ -1,7 +1,7 @@
 # LinYuAn / LYACore — Product Requirements Baseline
 
 Version: 1.0 (user-provided requirements, distilled for the repository)
-Status: requirements baseline; implementation and feasibility remain unverified.
+Status: requirements baseline. Narrow M2–M6 research prototypes and results are recorded in `docs/EXPERIMENTS.md`; the overall goals and psychological interpretations remain unverified.
 
 ## Purpose
 

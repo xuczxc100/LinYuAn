@@ -1,6 +1,6 @@
 # ADR 0001: Core / Gateway responsibility boundary
 
-- Status: Accepted as a project requirement; implementation protocol is pending.
+- Status: Accepted as a project requirement; v1 event-contract and policy-gate prototypes are implemented/tested locally. Gateway adapter and tool execution remain pending.
 - Date: 2026-11-28
 
 ## Decision
@@ -18,3 +18,7 @@ This boundary makes the project's central hypothesis testable: Core behavior can
 - Natural-language performance cannot be used alone to claim Core reasoning.
 - Errors in Gateway encoding remain a source of observation shift and must be logged/evaluated.
 - State snapshots must be loadable without Gateway or LLM dependencies.
+
+## Implementation status (2026-11-28)
+
+`src/lyacore/protocol.py` and `src/lyacore/runtime.py` exercise the boundary and its size/time/approval checks, but are not a deployed Gateway, authenticated transport, or security audit. See `docs/EXPERIMENTS.md` for the measured scope and limitations.

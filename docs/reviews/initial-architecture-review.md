@@ -20,4 +20,4 @@ Review scope: public-repository foundation, high-level architecture, scope, safe
 
 ## Remaining limitations
 
-The review is a design review, not a security audit or scientific validation. The event protocol, runtime policy, experiment harness, and data governance controls are documentation proposals; only the small local state-transition baseline and its tests are implemented.
+The original review was a design review, not a security audit or scientific validation. Follow-up status (2026-11-28): local M3 plasticity and M4 replay/checkpoint research code, plus M5 event/policy and M6 bounded-runner prototypes, are now implemented and tested; see `docs/EXPERIMENTS.md`. These are not a deployed Gateway, authenticated transport, general data-governance system, or evidence of consciousness/general cognition. No security audit has been completed.

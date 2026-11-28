@@ -14,10 +14,11 @@ LYACore is a research project exploring a persistent, plastic, modular cognitive
 - Roadmap: `docs/roadmap.md`
 - Independent architecture review: `docs/reviews/initial-architecture-review.md`
 - Experiment protocol: `docs/EXPERIMENTS.md`
-- The trainable GRU baseline is implemented in `src/lyacore/neural/associative_rnn.py` as an optional PyTorch backend. A five-seed synthetic pilot is recorded in `docs/EXPERIMENTS.md`; broader evaluation and other learning mechanisms remain pending.
+- M2's trainable GRU baseline is in `src/lyacore/neural/associative_rnn.py`. M3's learned online-plasticity experiment is in `src/lyacore/neural/plasticity.py`; M4 replay/EWC/checkpointing is in `src/lyacore/neural/continual.py`; M5/M6 contract/runtime prototypes are in `src/lyacore/protocol.py` and `src/lyacore/runtime.py`.
+- M2–M6 are still narrow research prototypes. Five-seed M3 results support improved synthetic episodic association with online plasticity; M4 replay reduced forgetting on one two-task synthetic stream. Neither result establishes general cognition, affect, personality validity, or autonomy. M6 topology experiments and real GTX 1070 Ti/CUDA validation remain pending.
 - Backend setup and hardware caveats: `docs/SETUP.md`.
 
-The project is in early implementation: a deterministic benchmark and trainable GRU pilot now exist. The next research work is to test learning and memory variants on controlled synthetic tasks before adding language interaction or open-ended autonomy.
+The project remains an early research prototype. M2 established a reproducible synthetic GRU baseline; M3 online plasticity, M4 continual-learning, and M5/M6 protocol/runtime work are narrow prototypes with documented limits, not evidence of general cognition, affect, personality, or autonomy. M3 still has its original affect/motivation validation gate open. See the roadmap and experiment report before interpreting results; language interaction and open-ended autonomy remain out of scope.
 
 ## Core boundary
 
@@ -27,8 +28,8 @@ LYACore owns internal state, memory selection, learning signals, candidate evalu
 
 ```text
 docs/                  requirements, architecture, experiments, setup
-src/lyacore/           reference Core and optional neural baseline
-tests/                  deterministic tests
+src/lyacore/           reference Core, neural experiments, protocol/runtime
+tests/                  deterministic and neural tests
 ```
 
 ## Development

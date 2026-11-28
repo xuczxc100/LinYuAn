@@ -1,6 +1,6 @@
 # Architecture Overview (v0.1)
 
-Status: initial design; protocol is not yet implemented.
+Status: initial architecture with locally implemented protocol/runtime research prototypes; no Gateway or production tool-execution path is deployed.
 
 ## Components and trust boundaries
 
@@ -16,9 +16,9 @@ Memory & Learning (prototype currently in-process only)
 Runtime / Policy (permissions, resource limits, persistence, shutdown)
 ```
 
-This diagram describes responsibility boundaries, not deployed services. The current implementation is a local Python reference transition only; there is no Gateway, database, autonomous runtime, or tool execution.
+This diagram describes responsibility boundaries, not deployed services. The repository now contains a local Python reference Core plus separate research modules for trainable plasticity, replay/checkpointing, a versioned event contract, and a bounded event runner. There is still no Gateway, database service, autonomous/background runtime, or tool executor.
 
-## Event contract (proposal)
+## Event contract (v1 local prototype)
 
 Every message should be a versioned envelope with:
 
