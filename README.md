@@ -1,0 +1,57 @@
+# LinYuAn — LYACore
+
+LYACore is a research project exploring a persistent, plastic, modular cognitive system whose state and decisions are maintained by an explicit Core, with language models treated as replaceable language/tool adapters rather than the source of identity.
+
+> Research prototype, not a claim of consciousness, human-equivalent reasoning, or autonomous general intelligence. No trained cognitive model is shipped yet.
+
+## Project status
+
+- Requirements baseline: `docs/PRD.md`
+- Initial mathematical architecture: `docs/architecture/neural-core-v0.1.md`
+- Experiment and evaluation protocol: `docs/EXPERIMENTS.md`
+- Implementation: early research scaffold; no capability claims until benchmarked.
+
+The project is at architecture-design stage. The first implementation milestone should test a narrow, reproducible learning task before expanding to language interaction or open-ended autonomy.
+
+## Core boundary
+
+LYACore owns internal state, memory selection, learning signals, candidate evaluation, and action selection. An optional Gateway may encode/decode language and execute explicitly authorized tools. Gateway output is an observation, not an authoritative decision or personality update. Tool permissions, resource limits, data deletion, and process controls remain outside the learned policy.
+
+## Repository layout
+
+```text
+docs/                  requirements, architecture, experiments
+src/lyacore/           Core implementation (to be developed)
+tests/                 deterministic tests
+```
+
+## Development
+
+Requires Python 3.11+ for the initial scaffold. The current baseline intentionally uses only the Python standard library; the neural backend and supported hardware will be selected after a measured feasibility spike.
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests -v
+```
+
+## Public repository and privacy
+
+This repository is public. Do not commit personal identifiers, private conversation logs, credentials, raw user data, or unlicensed datasets. The project name is a repository identifier and is not evidence that the system represents a real person's private identity. No software license has been selected; absent a license, reuse rights are not granted by this repository.
+
+## Research principles
+
+- Treat cognition, affect, personality, and agency as measurable functional hypotheses.
+- Separate engineering safety controls from learned psychological parameters.
+- Preserve reproducibility: version datasets, seeds, model snapshots, and evaluation protocols.
+- Report negative results and limitations; do not infer consciousness from behavior or internal activations.
+- A small parameter count is a resource constraint, not evidence of general reasoning ability.
+
+## Roadmap
+
+1. Specify state, update equations, and measurable tasks.
+2. Build a deterministic baseline and tests.
+3. Compare fixed-weight recurrent state, fast plasticity, and explicit memory on narrow tasks.
+4. Add a trained backend only after the baseline and evaluation harness are stable.
+5. Introduce a Gateway behind a versioned event protocol, with policy and permission checks outside the Core.
+6. Consider continual learning and topology changes only after rollback, replay, and regression evaluation exist.
+
+See `docs/architecture/neural-core-v0.1.md` for the initial design proposal. It is explicitly provisional.
