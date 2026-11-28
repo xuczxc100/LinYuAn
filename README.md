@@ -2,7 +2,7 @@
 
 LYACore is a research project exploring a persistent, plastic, modular cognitive system whose state and decisions are maintained by an explicit Core, with language models treated as replaceable language/tool adapters rather than the source of identity.
 
-> Research prototype, not a claim of consciousness, human-equivalent reasoning, or autonomous general intelligence. No trained cognitive model is shipped yet.
+> Research prototype, not a claim of consciousness, human-equivalent reasoning, or autonomous general intelligence. A trainable task-specific GRU baseline is included; no trained weights are shipped.
 
 ## Project status
 
@@ -14,9 +14,10 @@ LYACore is a research project exploring a persistent, plastic, modular cognitive
 - Roadmap: `docs/roadmap.md`
 - Independent architecture review: `docs/reviews/initial-architecture-review.md`
 - Experiment protocol: `docs/EXPERIMENTS.md`
-- Implementation: `src/lyacore/core.py` contains a deterministic, small recurrent reference baseline with an episode-local fast trace. It is not trained and is not a language reasoner.
+- The trainable GRU baseline is implemented in `src/lyacore/neural/associative_rnn.py` as an optional PyTorch backend. A five-seed synthetic pilot is recorded in `docs/EXPERIMENTS.md`; broader evaluation and other learning mechanisms remain pending.
+- Backend setup and hardware caveats: `docs/SETUP.md`.
 
-The project is at architecture-design stage. The first implementation milestone should test a narrow, reproducible learning task before expanding to language interaction or open-ended autonomy.
+The project is in early implementation: a deterministic benchmark and trainable GRU pilot now exist. The next research work is to test learning and memory variants on controlled synthetic tasks before adding language interaction or open-ended autonomy.
 
 ## Core boundary
 
@@ -25,18 +26,19 @@ LYACore owns internal state, memory selection, learning signals, candidate evalu
 ## Repository layout
 
 ```text
-docs/                  requirements, architecture, experiments
-src/lyacore/           Core implementation (to be developed)
-tests/                 deterministic tests
+docs/                  requirements, architecture, experiments, setup
+src/lyacore/           reference Core and optional neural baseline
+tests/                  deterministic tests
 ```
 
 ## Development
 
-The current baseline intentionally uses only the Python standard library. The first experiment harness now includes deterministic synthetic episodes and random, constant, and explicit-memory reference policies; no trainable neural model is included yet.
+The reference Core and task harness use the Python standard library. Neural training uses optional PyTorch/NumPy dependencies; see `docs/SETUP.md` for CPU installation and GPU limits.
 
 ```bash
-PYTHONPATH=src python -m unittest discover -s tests -v
-PYTHONPATH=src python -m lyacore.benchmarks.delayed_association --episodes 200 --vocab-size 16 --num-pairs 8 --max-delay 12 --seed 2026
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
+PYTHONPATH=src .venv/bin/python -m lyacore.benchmarks.delayed_association --episodes 200 --vocab-size 16 --num-pairs 8 --max-delay 12 --seed 2026
+PYTHONPATH=src .venv/bin/python -m lyacore.neural.associative_rnn --train-count 256 --test-count 128 --vocab-size 8 --num-pairs 4 --max-delay 6 --hidden-size 32 --epochs 12 --seed 2026 --device cpu
 ```
 
 ## Public repository and privacy
