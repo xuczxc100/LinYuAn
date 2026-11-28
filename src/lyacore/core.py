@@ -22,6 +22,10 @@ class CoreConfig:
     def __post_init__(self) -> None:
         if self.input_size < 1 or self.state_size < 1:
             raise ValueError("input_size and state_size must be positive")
+        if not all(math.isfinite(value) for value in (
+            self.trace_decay, self.plasticity_rate, self.plasticity_scale
+        )):
+            raise ValueError("plasticity parameters must be finite")
         if not 0.0 <= self.trace_decay <= 1.0:
             raise ValueError("trace_decay must be in [0, 1]")
         if self.plasticity_rate < 0.0 or self.plasticity_scale < 0.0:
@@ -125,12 +129,23 @@ class CognitiveCore:
         size = core.config.state_size
         if len(snapshot["state"]) != size or len(snapshot["trace"]) != size:
             raise ValueError("snapshot state dimensions do not match config")
-        core.state = [float(value) for value in snapshot["state"]]
-        core.trace = [[float(value) for value in row] for row in snapshot["trace"]]
+        if any(len(row) != size for row in snapshot["trace"]):
+            raise ValueError("snapshot trace dimensions do not match config")
+        state = [float(value) for value in snapshot["state"]]
+        trace = [[float(value) for value in row] for row in snapshot["trace"]]
+        if not all(math.isfinite(value) for value in state):
+            raise ValueError("snapshot state must contain only finite values")
+        if not all(math.isfinite(value) for row in trace for value in row):
+            raise ValueError("snapshot trace must contain only finite values")
+        core.state = state
+        core.trace = trace
         for name in ("w_x", "w_h", "g_x", "g_h"):
             matrix = snapshot["weights"][name]
             expected_columns = core.config.input_size if name in ("w_x", "g_x") else size
             if len(matrix) != size or any(len(row) != expected_columns for row in matrix):
                 raise ValueError(f"snapshot {name} dimensions do not match config")
-            setattr(core, name, [[float(value) for value in row] for row in matrix])
+            matrix = [[float(value) for value in row] for row in matrix]
+            if not all(math.isfinite(value) for row in matrix for value in row):
+                raise ValueError(f"snapshot {name} must contain only finite values")
+            setattr(core, name, matrix)
         return core

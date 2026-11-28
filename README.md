@@ -8,7 +8,12 @@ LYACore is a research project exploring a persistent, plastic, modular cognitive
 
 - Requirements baseline: `docs/PRD.md`
 - Initial mathematical architecture: `docs/architecture/neural-core-v0.1.md`
-- Experiment and evaluation protocol: `docs/EXPERIMENTS.md`
+- Component boundaries: `docs/architecture/overview.md`
+- Validation plan: `docs/research/validation.md`
+- Threat model: `docs/safety/threat-model.md`
+- Roadmap: `docs/roadmap.md`
+- Independent architecture review: `docs/reviews/initial-architecture-review.md`
+- Experiment protocol: `docs/EXPERIMENTS.md`
 - Implementation: `src/lyacore/core.py` contains a deterministic, small recurrent reference baseline with an episode-local fast trace. It is not trained and is not a language reasoner.
 
 The project is at architecture-design stage. The first implementation milestone should test a narrow, reproducible learning task before expanding to language interaction or open-ended autonomy.

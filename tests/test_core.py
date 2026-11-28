@@ -39,9 +39,21 @@ class CognitiveCoreTests(unittest.TestCase):
     def test_episode_reset_clears_fast_trace(self):
         core = CognitiveCore(CoreConfig(input_size=1, state_size=2), seed=5)
         core.step([1.0])
+        core.step([-0.5])
         core.reset_episode()
         self.assertEqual(core.state, [0.0, 0.0])
         self.assertTrue(all(value == 0.0 for row in core.trace for value in row))
+
+    def test_snapshot_rejects_non_finite_state(self):
+        core = CognitiveCore(CoreConfig(input_size=1, state_size=2), seed=5)
+        snapshot = core.snapshot()
+        snapshot["state"][0] = float("inf")
+        with self.assertRaisesRegex(ValueError, "finite"):
+            CognitiveCore.from_snapshot(snapshot)
+
+    def test_config_rejects_non_finite_plasticity(self):
+        with self.assertRaisesRegex(ValueError, "finite"):
+            CoreConfig(input_size=1, state_size=2, plasticity_rate=float("nan"))
 
 
 if __name__ == "__main__":
