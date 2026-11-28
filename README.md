@@ -32,10 +32,11 @@ tests/                 deterministic tests
 
 ## Development
 
-Requires Python 3.11+ for the initial scaffold. The current baseline intentionally uses only the Python standard library; the neural backend and supported hardware will be selected after a measured feasibility spike.
+The current baseline intentionally uses only the Python standard library. The first experiment harness now includes deterministic synthetic episodes and random, constant, and explicit-memory reference policies; no trainable neural model is included yet.
 
 ```bash
 PYTHONPATH=src python -m unittest discover -s tests -v
+PYTHONPATH=src python -m lyacore.benchmarks.delayed_association --episodes 200 --vocab-size 16 --num-pairs 8 --max-delay 12 --seed 2026
 ```
 
 ## Public repository and privacy
