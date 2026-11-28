@@ -14,6 +14,10 @@ import tempfile
 from dataclasses import asdict, dataclass
 from typing import Any, Iterable, Sequence, cast
 
+# Keep the optional dependency dynamically importable for journal/replay-only use
+# while presenting its symbols as gradual types to static analysis.
+torch: Any
+nn: Any
 try:
     import torch
     from torch import nn
@@ -212,7 +216,7 @@ if torch is not None:
         def forward(self, inputs):
             return self.net(inputs)
 
-    def ewc_fisher(model: ContinualMLP, events: Sequence[LearningEvent]) -> dict[str, torch.Tensor]:
+    def ewc_fisher(model: ContinualMLP, events: Sequence[LearningEvent]) -> dict[str, Any]:
         if not events:
             raise ValueError("Fisher estimation requires events")
         model.eval()
@@ -230,8 +234,8 @@ if torch is not None:
 
     def _fit_events(model: ContinualMLP, events: Sequence[LearningEvent], *,
                     epochs: int, learning_rate: float, replay: Sequence[LearningEvent] = (),
-                    replay_ratio: float = 0.0, ewc_reference: dict[str, torch.Tensor] | None = None,
-                    ewc_importance: dict[str, torch.Tensor] | None = None,
+                    replay_ratio: float = 0.0, ewc_reference: dict[str, Any] | None = None,
+                    ewc_importance: dict[str, Any] | None = None,
                     ewc_lambda: float = 0.0, seed: int = 0) -> None:
         if not events or epochs < 1:
             raise ValueError("non-empty events and positive epochs are required")

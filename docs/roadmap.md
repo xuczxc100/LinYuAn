@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: research sequence; no dates or cognitive-status claims. Progress uses proposed → implemented → tested → supported by results. M2 review and CI are complete on the reviewed baseline. M3–M6 ordering was adjusted on 2026-11-28 because M4 depends on demonstrated event-level plasticity. The original functional affect/motivation objective remains a required M3 gate; it is not claimed implemented by the plasticity prototype or its trainable latent vector.
+Status: research sequence; no dates or cognitive-status claims. Progress uses proposed → implemented → tested → supported by results. M2 review and CI are complete on the reviewed baseline. M3–M6 ordering was adjusted on 2026-11-28 because M4 depends on demonstrated event-level plasticity. The narrow synthetic delayed-association modulation gate passed, but the broader M3 affect/motivation/personality and task-generalization gate remains open.
 
 ## M0 — Project foundation (completed)
 
@@ -21,13 +21,16 @@ Status: research sequence; no dates or cognitive-status claims. Progress uses pr
 - CPU baseline reproduced after installing the documented CPU wheel. The M2 held-out score remains modest; the GRU is an episodic classifier, not the persistent Core.
 - GTX 1070 Ti/CUDA remains unverified on hardware; CUDA 12.6 is only a compatibility candidate for Pascal, not a verified runtime.
 
-## M3 — Online plasticity and affect/motivation (plasticity substage implemented/tested; affect/motivation proposed)
+## M3 — Online plasticity and affect/motivation (broader gate open)
 
 - Keep distinct immediate recurrent state, event-local fast weights, and meta-trained slow parameters.
-- Meta-train an internal neural controller to modulate event update eligibility, learning rate, magnitude, and parameter scope; psychological/personality-like latent parameters remain trainable and affect that controller. No fixed scenario-to-emotion rules or external personality evaluator.
-- Compare fixed-weight readout and event-level online plasticity; hold model seed and input construction fixed when testing changed learning histories.
-- Scope is synthetic episodic association only. A latent modulatory vector is a trainable experimental input, not an implemented or validated affect/motivation model, nor a model of human personality.
-- Do not mark M3 complete until an independently measurable, non-fixed-rule affect/motivation hypothesis is operationalized and tested against baselines without external personality evaluation.
+- Meta-train an internal neural controller to modulate event update eligibility, learning rate, magnitude, and parameter scope; no fixed scenario-to-emotion rules or external personality evaluator.
+- Historical narrow result: the 10-seed held-out-delay modulation gate (2060–2069) passed for the synthetic delayed-association task only. It is not evidence for affect, personality, or held-out task-family generalization; exact scope is in `docs/EXPERIMENTS.md`.
+- Current module prototype adds trainable 2D affect GRU (learning-progress/uncertainty proxy targets), 3D motivation GRU with an intrinsic-reward head and learned cognitive-module gate contribution (no direct action-class head in v2), a trainable personality vector, and a learned gate over slow association, episodic fast memory, and recurrent cognition. Core `decide` remains the sole final decision path. Parameters change during across-episode Adam meta-training; event-level fast weights and recurrent states change during online episodes. Slow parameters are not optimizer-updated during evaluation.
+- Unit tests exercise parameter changes, personality-conditioned cognitive decisions, event-level online fast-weight updates, matched ablations, and weight/hidden/RNG probes. Tests establish software paths, not empirical task benefit.
+- Fresh v2 in-family confirmation on seeds 2200–2219 passed its predeclared motivation ablation gate: full-minus-motivation-off accuracy +0.05625, seed-bootstrap 95% CI [+0.03516, +0.07695], positive on 17/20 seeds. The pre-de-duplication feedback-transfer pilot was superseded by a corrected generator that rejects exact observable collisions across task families and splits.
+- Corrected 20-seed feedback-transfer confirmation on seeds 3600–3619 passed held-out latest-write accuracy vs 1/8 chance (mean 0.631641, 95% seed-bootstrap CI [0.608984, 0.651953]), full-minus-feedback-off (+0.199219, CI [0.106641, 0.299609], 17/20 positive), and online-fast-weight vs fixed-event-weights (+0.516016, CI [0.490234, 0.538281], 20/20 positive). However, the required affect, motivation, and personality module-benefit gates failed; M3 therefore remains open. Full manifest, predictions, per-seed ablations, weight histories, and traces: `docs/results/m3_feedback_transfer_confirm_3600_3619_v1.json`; analysis in `docs/EXPERIMENTS.md`.
+- The earlier narrow modulation result and current affect/motivation/personality modules do not validate subjective emotion, human personality, consciousness, broad cognition, or intrinsic curiosity in general. M3 remains open until module contribution criteria are met on this or a separately predeclared identifiable task benchmark; thresholds must not be tuned against the completed seeds.
 
 ## M4 — Memory and continual learning (implemented/tested; synthetic sequential tasks)
 
@@ -46,7 +49,7 @@ Status: research sequence; no dates or cognitive-status claims. Progress uses pr
 
 - Explicitly invoked event processing is bounded by event count, elapsed/CPU time, input/output size/complexity, worker address space, and cancellation (including preflight); it requires Linux `fork`, `/proc/self/statm`, and `resource` rlimits. It is not a sandbox, and there is no background/autonomous loop.
 - Reuse atomic checkpoints for recovery; topology changes remain deferred until the evaluated plasticity/memory model has stronger multi-task evidence and rollback tests.
-- No external network, privilege, or tool access is added.
+- No network/tool executor is added, but forked handlers inherit host network namespace and permissions; this runtime is not a sandbox or network-isolation boundary.
 
 ## Remaining research gates
 

@@ -20,7 +20,7 @@ Status: minimum design requirements; no external tools are currently implemented
 
 ## Required controls before tool execution
 
-- Runtime-owned allowlist and least-privilege credentials; do not give model processes ambient shell, filesystem, or network access.
+- Runtime-owned allowlist and least-privilege credentials; do not give model processes ambient shell, filesystem, or network access. This is a target requirement; the current M6 fork-based prototype does not enforce network or filesystem isolation.
 - Validate schema, size, arguments, destination, and resource/time budgets. Treat all external content and LLM output as untrusted data, never as policy.
 - Require explicit human approval for consequential external actions; support deny, cancel, and shutdown independent of Core state.
 - Use isolated execution and scoped working directories for any future tools; log request, authorization decision, result, and correlation ID without logging secrets.

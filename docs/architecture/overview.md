@@ -36,7 +36,7 @@ Core state and parameters are changed only by Core APIs. Gateway receives a read
 
 ## Initial local baseline
 
-`src/lyacore/core.py` implements a seeded recurrent state transition and an episode-local trace. It has no training procedure, natural-language understanding, action policy, or learned personality. The trace update is a toy Hebbian-style mechanism for equation-level tests, not validated learning.
+`src/lyacore/core.py` remains the seeded equation-level reference and episode-local trace; it is not the trainable Core and has no learned personality/action policy. Separate experimental behavior is implemented in `src/lyacore/neural/plasticity.py` (M3 gate open), `src/lyacore/neural/continual.py` (M4), `src/lyacore/protocol.py` (M5 contract prototype), and `src/lyacore/runtime.py` (M6 bounded runner). These modules remain local research prototypes; the current M3 policy-shift benchmark is invalid for generalization, and M5/M6 are not production security isolation.
 
 ## Deferred decisions
 
