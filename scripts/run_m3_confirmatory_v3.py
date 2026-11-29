@@ -359,12 +359,13 @@ def combine_m3_acceptance(cohort_a: dict[str, Any],
             module_gates.get("motivation_off", {}).get("passed", False)),
         "A.personality_module_benefit": bool(
             module_gates.get("personality_off", {}).get("passed", False)),
-        "A.summary_consistent": bool(summary_a.get("overall_gate_passed", False))
-        == all(bool(gates_a.get(name, {}).get("passed", False))
-               for name in ("above_uniform_chance", "feedback_contribution",
-                            "online_plasticity"))
-        and all(bool(module_gates.get(name, {}).get("passed", False))
-                for name in ("affect_off", "motivation_off", "personality_off")),
+        "A.summary_consistent": bool(summary_a.get("overall_gate_passed", False)) == (
+            all(bool(gates_a.get(name, {}).get("passed", False))
+                for name in ("above_uniform_chance", "feedback_contribution",
+                             "online_plasticity"))
+            and all(bool(module_gates.get(name, {}).get("passed", False))
+                    for name in ("affect_off", "motivation_off", "personality_off"))
+        ),
         "B.full_accuracy_above_chance": bool(
             gates_b.get("full_accuracy_above_chance", False)),
         "B.profile_blind_benefit": bool(gates_b.get("profile_blind_benefit", False)),

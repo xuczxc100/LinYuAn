@@ -530,6 +530,37 @@ class M3ConfirmatoryPreflightTests(unittest.TestCase):
         verifier.assert_called_once_with(Path("."), (cohort_a, cohort_b))
         self.assertTrue(accepted["accepted"])
 
+        a_gate_paths = (
+            ("gates", "above_uniform_chance"),
+            ("gates", "feedback_contribution"),
+            ("gates", "online_plasticity"),
+            ("gates", "module_benefit", "affect_off"),
+            ("gates", "module_benefit", "motivation_off"),
+            ("gates", "module_benefit", "personality_off"),
+        )
+        for gate_path in a_gate_paths:
+            gate = cohort_a["summary"]
+            for key in gate_path:
+                gate = gate[key]
+            gate["passed"] = False
+            cohort_a["summary"]["overall_gate_passed"] = False
+            with patch("scripts.run_m3_confirmatory_v3.verify_cohort_artifacts",
+                       return_value=receipt):
+                consistent_failed_gate = combine_m3_acceptance(
+                    cohort_a, cohort_b, root=Path("."))
+            self.assertTrue(consistent_failed_gate["gates"]["A.summary_consistent"])
+            self.assertFalse(consistent_failed_gate["accepted"])
+
+            cohort_a["summary"]["overall_gate_passed"] = True
+            with patch("scripts.run_m3_confirmatory_v3.verify_cohort_artifacts",
+                       return_value=receipt):
+                mismatched_summary = combine_m3_acceptance(
+                    cohort_a, cohort_b, root=Path("."))
+            self.assertFalse(mismatched_summary["gates"]["A.summary_consistent"])
+            self.assertFalse(mismatched_summary["accepted"])
+            gate["passed"] = True
+        cohort_a["summary"]["overall_gate_passed"] = True
+
         def verify_then_change_digest(root, artifacts):
             cohort_b["artifact_sha256"] = "c" * 64
             return receipt
