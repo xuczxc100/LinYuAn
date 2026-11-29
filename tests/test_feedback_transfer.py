@@ -127,12 +127,24 @@ class FeedbackTransferTests(unittest.TestCase):
         self.assertEqual(first["heldout_task_family"], "latest_write")
         self.assertEqual(first["conditions"]["full"]["total"], 5)
         self.assertEqual(first["conditions"]["feedback_off"]["total"], 5)
+        self.assertIn("majority_label_baseline", first)
+        self.assertEqual(first["majority_label_baseline"]["total"], 5)
         self.assertLess(first["train_seed_range"][1],
                         first["evaluation_seed_range"][0])
         self.assertEqual(first["evaluation_episode_seeds"],
                          sorted(set(first["evaluation_episode_seeds"])))
         self.assertEqual(len(first["trained_state_dict_sha256"]), 64)
+        self.assertEqual(len(first["initial_state_dict_sha256"]), 64)
+        self.assertTrue(first["initial_state_dict"])
         self.assertTrue(first["trained_state_dict"])
+        self.assertNotEqual(first["initial_state_dict_sha256"],
+                            first["trained_state_dict_sha256"])
+        self.assertNotIn("exploratory feasibility pilot only", first["interpretation"])
+        self.assertIn("frozen cohort aggregator", first["interpretation"])
+        self.assertEqual(
+            len(first["meta_training_loss_components_by_epoch"]),
+            len(first["meta_training_loss_by_epoch"]),
+        )
         self.assertTrue(all("parameter_delta_l2" in group
                             for group in first["parameter_group_weight_evolution"].values()))
         summary = summarize_feedback_transfer_runs([first], draws=100)

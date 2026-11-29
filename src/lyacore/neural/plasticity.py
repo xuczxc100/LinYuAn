@@ -34,13 +34,19 @@ class AssociationEpisode:
 
 @dataclass(frozen=True)
 class FeedbackTask:
-    """One task's labeled demonstrations and disjoint query episodes."""
+    """One task's labeled demonstrations, queries, and observable trait context."""
     demonstrations: tuple[AssociationEpisode, ...]
     evaluation: tuple[AssociationEpisode, ...]
+    personality_profile: tuple[float, float, float] = (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
 
     def __post_init__(self) -> None:
         if not self.demonstrations or not self.evaluation:
             raise ValueError("feedback tasks need demonstrations and evaluation episodes")
+        if (len(self.personality_profile) != 3
+                or not all(math.isfinite(value) and value >= 0
+                           for value in self.personality_profile)
+                or abs(sum(self.personality_profile) - 1.0) > 1e-6):
+            raise ValueError("personality_profile must be a finite non-negative 3-value simplex")
         seeds = [episode.seed for episode in (*self.demonstrations, *self.evaluation)]
         if len(seeds) != len(set(seeds)):
             raise ValueError("feedback demonstration and evaluation seeds must be disjoint")
@@ -60,6 +66,7 @@ class EpisodeTrace(TypedDict):
     task_state: torch.Tensor
     module_weights: torch.Tensor
     event_updates: list[dict[str, torch.Tensor]]
+    support_event_updates: list[list[dict[str, torch.Tensor]]]
 
 
 class DecisionTrace(TypedDict):
@@ -150,7 +157,7 @@ class NeuralPlasticAssociator(nn.Module):
         # fast-memory trace, and recurrent state. A learned gate combines them.
         self.recurrent_readout = nn.Linear(hidden_size, vocab_size)
         self.cognitive_module_gate = nn.Sequential(
-            nn.Linear(2 * hidden_size + 2 + 3 + 3, hidden_size), nn.Tanh(),
+            nn.Linear(2 * hidden_size + 2 + 3 + 3 + 3, hidden_size), nn.Tanh(),
             nn.Linear(hidden_size, 3),
         )
         self.cognitive_module_prior = nn.Parameter(torch.zeros(3))
@@ -266,7 +273,8 @@ class NeuralPlasticAssociator(nn.Module):
                                              affect_state.reshape(1, 2)).squeeze(0)
         stats = {"prediction": prediction, "error": error, "learning_rate": fast.new_zeros(()),
                  "magnitude": fast.new_zeros(()), "gate": fast.new_zeros(()),
-                 "scope": torch.zeros_like(fast), "affect_state": next_affect_state,
+                 "scope": torch.zeros_like(fast), "update_delta": torch.zeros_like(fast),
+                 "affect_state": next_affect_state,
                  "surprise": surprise, "uncertainty": uncertainty}
         if learning:
             controller_affect_state = (next_affect_state if self.modulation_enabled
@@ -292,7 +300,8 @@ class NeuralPlasticAssociator(nn.Module):
             fast = fast + update
             if not bool(torch.isfinite(fast).all()):
                 raise FloatingPointError("non-finite fast plasticity weights")
-            stats.update({"learning_rate": rate, "magnitude": magnitude, "gate": gate, "scope": scope,
+            stats.update({"learning_rate": rate, "magnitude": magnitude, "gate": gate,
+                          "scope": scope, "update_delta": update,
                           "update_norm": torch.linalg.vector_norm(update)})
         post_update_probability = self._predict(key, fast)[0, value_id].clamp_min(1e-8)
         post_update_surprise = -torch.log(post_update_probability) / math.log(self.vocab_size)
@@ -331,6 +340,7 @@ class NeuralPlasticAssociator(nn.Module):
     def decide(self, key_id: int, fast: torch.Tensor, hidden: torch.Tensor,
                 affect_state: torch.Tensor, motivation_state: torch.Tensor, *,
                 task_state: torch.Tensor | None = None,
+                personality_profile: torch.Tensor | None = None,
                 ablate: set[str] | frozenset[str] = frozenset()
                 ) -> tuple[torch.Tensor, DecisionTrace]:
         """Combine cognitive-module logits through a learned state/personality gate."""
@@ -349,8 +359,20 @@ class NeuralPlasticAssociator(nn.Module):
         if task_state is None:
             task_state = self.begin_task(device=fast.device)
         assert task_state is not None
+        if personality_profile is None:
+            personality_profile = fast.new_full((3,), 1.0 / 3.0)
+        else:
+            personality_profile = personality_profile.to(device=fast.device,
+                                                         dtype=fast.dtype)
+        assert personality_profile is not None
         if tuple(task_state.shape) != (self.hidden_size,):
             raise ValueError("task feedback state shape does not match model")
+        if tuple(personality_profile.shape) != (3,):
+            raise ValueError("personality profile must contain three values")
+        if (not bool(torch.isfinite(personality_profile).all())
+                or bool((personality_profile < 0).any())
+                or abs(float(personality_profile.sum()) - 1.0) > 1e-6):
+            raise ValueError("personality profile must be a finite non-negative simplex")
         if not all(bool(torch.isfinite(value).all())
                    for value in (fast, hidden, affect_state, motivation_state, task_state)):
             raise ValueError("decision state must contain only finite values")
@@ -366,10 +388,12 @@ class NeuralPlasticAssociator(nn.Module):
                             if "motivation" in ablate else motivation_state)
         personality_input = (torch.zeros_like(self.personality)
                              if "personality" in ablate else self.personality)
+        profile_input = (torch.zeros_like(personality_profile)
+                         if "personality" in ablate else personality_profile)
         feedback_input = (torch.zeros_like(task_state)
                           if "feedback" in ablate else task_state)
         gate_input = torch.cat((hidden.squeeze(0), feedback_input, affect_input,
-                                motivation_input, personality_input), dim=-1)
+                                motivation_input, personality_input, profile_input), dim=-1)
         if "coupling" in ablate:
             gate_logits = self.cognitive_module_prior
             motivation_module_bias = torch.zeros_like(gate_logits)
@@ -401,6 +425,7 @@ class NeuralPlasticAssociator(nn.Module):
 def run_episode(model: NeuralPlasticAssociator, episode: AssociationEpisode, *,
                 learning: bool = True, reveal_event_type: bool = True,
                 task_state: torch.Tensor | None = None,
+                personality_profile: torch.Tensor | None = None,
                 ablate: set[str] | frozenset[str] = frozenset()
                 ) -> tuple[torch.Tensor, EpisodeTrace]:
     fast, hidden = model.begin_episode()
@@ -420,17 +445,20 @@ def run_episode(model: NeuralPlasticAssociator, episode: AssociationEpisode, *,
         motivation_state = stats["motivation_state"]
         records.append({name: value for name, value in stats.items()
                         if name in ("learning_rate", "magnitude", "gate", "update_norm",
-                                    "learning_progress", "intrinsic_reward", "affect_state",
-                                    "motivation_state", "surprise", "uncertainty")})
+                                    "scope", "update_delta", "learning_progress", "intrinsic_reward",
+                                    "affect_state", "motivation_state", "surprise", "uncertainty")})
     logits, decision_trace = model.decide(episode.query_key, fast, hidden,
                                           affect_state, motivation_state,
-                                          task_state=task_state, ablate=ablate)
+                                          task_state=task_state,
+                                          personality_profile=personality_profile,
+                                          ablate=ablate)
     return logits, {"fast_weights": fast, "hidden_state": hidden,
                     "affect_state": affect_state, "motivation_state": motivation_state,
                     "task_state": (model.begin_task(device=fast.device)
                                    if task_state is None else task_state),
                     "module_weights": decision_trace["module_weights"],
-                    "event_updates": records}
+                    "event_updates": records,
+                    "support_event_updates": []}
 
 
 def run_feedback_task(
@@ -442,11 +470,18 @@ def run_feedback_task(
 ) -> tuple[list[torch.Tensor], list[EpisodeTrace]]:
     """Process labeled demonstrations, then query episodes through Core."""
     task_state = model.begin_task()
+    personality_profile = torch.tensor(
+        task.personality_profile, dtype=model.slow_weights.dtype,
+        device=model.slow_weights.device,
+    )
+    support_traces: list[EpisodeTrace] = []
     for demonstration in task.demonstrations:
-        prediction, _ = run_episode(
+        prediction, support_trace = run_episode(
             model, demonstration, learning=learning, reveal_event_type=False,
-            task_state=task_state, ablate=ablate,
+            task_state=task_state, personality_profile=personality_profile,
+            ablate=ablate,
         )
+        support_traces.append(support_trace)
         if "feedback" not in ablate:
             task_state = model.observe_feedback(
                 task_state, demonstration.query_key, prediction,
@@ -457,8 +492,11 @@ def run_feedback_task(
     for episode in task.evaluation:
         logits, trace = run_episode(
             model, episode, learning=learning, reveal_event_type=False,
-            task_state=task_state, ablate=ablate,
+            task_state=task_state, personality_profile=personality_profile,
+            ablate=ablate,
         )
+        trace["support_event_updates"] = [
+            support_trace["event_updates"] for support_trace in support_traces]
         predictions.append(logits)
         traces.append(trace)
     return predictions, traces
@@ -596,11 +634,17 @@ def meta_train_feedback_tasks(
     epochs: int = 10,
     learning_rate: float = 1e-2,
     seed: int = 0,
+    affect_loss_weight: float = 0.1,
+    motivation_loss_weight: float = 0.1,
     weight_history: list[dict[str, float]] | None = None,
+    loss_history: list[dict[str, float]] | None = None,
 ) -> list[float]:
-    """Meta-train Core to use task-local labeled feedback for query decisions."""
-    if not tasks or epochs < 1 or not math.isfinite(learning_rate) or learning_rate <= 0:
-        raise ValueError("tasks, positive epochs, and positive finite learning rate are required")
+    """Meta-train Core on query outcomes and explicit affect/motivation proxies."""
+    if (not tasks or epochs < 1 or not math.isfinite(learning_rate)
+            or learning_rate <= 0
+            or not math.isfinite(affect_loss_weight) or affect_loss_weight < 0
+            or not math.isfinite(motivation_loss_weight) or motivation_loss_weight < 0):
+        raise ValueError("tasks, positive epochs/rate, and non-negative finite loss weights are required")
     episode_seeds = [episode.seed for task in tasks
                      for episode in (*task.demonstrations, *task.evaluation)]
     if len(episode_seeds) != len(set(episode_seeds)):
@@ -609,18 +653,43 @@ def meta_train_feedback_tasks(
     rng = random.Random(seed)
     loss_fn = nn.NLLLoss()
     history: list[float] = []
-    for _ in range(epochs):
+    for epoch in range(epochs):
         order = list(tasks)
         rng.shuffle(order)
         losses: list[float] = []
+        query_losses: list[float] = []
+        affect_losses_epoch: list[float] = []
+        motivation_losses_epoch: list[float] = []
         for task in order:
             optimizer.zero_grad(set_to_none=True)
-            predictions, _ = run_feedback_task(model, task)
+            predictions, traces = run_feedback_task(model, task)
             targets = torch.tensor(
                 [episode.query_value for episode in task.evaluation],
                 dtype=torch.long, device=model.slow_weights.device,
             )
-            loss = loss_fn(torch.stack(predictions), targets)
+            query_loss = loss_fn(torch.stack(predictions), targets)
+            event_records = [event for trace in traces
+                             for event in trace["event_updates"]]
+            affect_proxy_loss = query_loss.new_zeros(())
+            motivation_proxy_loss = query_loss.new_zeros(())
+            if event_records:
+                if affect_loss_weight > 0:
+                    affect_terms = []
+                    for event in event_records:
+                        progress_target = event["learning_progress"].detach().clamp(-1.0, 1.0)
+                        uncertainty_target = event["uncertainty"].detach().clamp(0.0, 1.0)
+                        proxy_target = torch.stack((progress_target, uncertainty_target))
+                        affect_terms.append(nn.functional.mse_loss(
+                            event["affect_state"], proxy_target))
+                    affect_proxy_loss = torch.stack(affect_terms).mean()
+                if motivation_loss_weight > 0:
+                    motivation_terms = [nn.functional.mse_loss(
+                        event["intrinsic_reward"],
+                        event["learning_progress"].detach(),
+                    ) for event in event_records]
+                    motivation_proxy_loss = torch.stack(motivation_terms).mean()
+            loss = (query_loss + affect_loss_weight * affect_proxy_loss
+                    + motivation_loss_weight * motivation_proxy_loss)
             if not bool(torch.isfinite(loss)):
                 raise FloatingPointError("non-finite feedback meta-training loss")
             loss.backward()
@@ -638,10 +707,21 @@ def meta_train_feedback_tasks(
                         parameter.copy_(previous)
                 raise FloatingPointError("non-finite feedback update; parameters rolled back")
             losses.append(float(loss.detach().cpu()))
+            query_losses.append(float(query_loss.detach().cpu()))
+            affect_losses_epoch.append(float(affect_proxy_loss.detach().cpu()))
+            motivation_losses_epoch.append(float(motivation_proxy_loss.detach().cpu()))
         history.append(sum(losses) / len(losses))
         if weight_history is not None:
-            weight_history.append({"epoch": float(len(history)),
+            weight_history.append({"epoch": float(epoch + 1),
                                    **_parameter_group_norms(model)})
+        if loss_history is not None:
+            loss_history.append({
+                "epoch": float(epoch + 1),
+                "query_nll": sum(query_losses) / len(query_losses),
+                "affect_proxy": sum(affect_losses_epoch) / len(affect_losses_epoch),
+                "motivation_proxy": sum(motivation_losses_epoch) / len(motivation_losses_epoch),
+                "total": history[-1],
+            })
     return history
 
 

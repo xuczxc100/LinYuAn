@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+from collections import Counter
 from typing import Any, Literal, TypedDict
 
 import torch
@@ -266,13 +267,15 @@ def run_feedback_transfer_experiment(*, seed: int, train_task_count: int = 20,
     initial_parameters = {name: parameter.detach().clone()
                           for name, parameter in model.named_parameters()}
     initial_state_dict_sha256 = _state_dict_sha256(model)
+    initial_state_dict = _serialize_state_dict(model)
     weight_history: list[dict[str, float]] = []
+    loss_history: list[dict[str, float]] = []
     initial_feedback = {name: parameter.detach().clone()
                         for name, parameter in model.named_parameters()
                         if name.startswith("feedback_cell.")}
     losses = meta_train_feedback_tasks(
         model, train_tasks, epochs=epochs, learning_rate=learning_rate,
-        seed=seed + 1, weight_history=weight_history,
+        seed=seed + 1, weight_history=weight_history, loss_history=loss_history,
     )
     final_group_norms = _parameter_group_norms(model)
     group_evolution = parameter_group_evolution(model, initial_parameters)
@@ -297,8 +300,10 @@ def run_feedback_transfer_experiment(*, seed: int, train_task_count: int = 20,
         )
         predictions_by_condition[name] = predictions
         traces_by_condition[name] = traces
-    fixed_predictions, _ = run_feedback_task(model, evaluation_task, learning=False)
+    fixed_predictions, fixed_traces = run_feedback_task(
+        model, evaluation_task, learning=False)
     predictions_by_condition["fixed_weights"] = fixed_predictions
+    traces_by_condition["fixed_weights"] = fixed_traces
     conditions = {name: _score(predictions, evaluation_task.evaluation)
                   for name, predictions in predictions_by_condition.items()}
     full_result = conditions["full"]
@@ -314,6 +319,15 @@ def run_feedback_transfer_experiment(*, seed: int, train_task_count: int = 20,
         for name, result in conditions.items() if name != "full"
     }
     random_accuracy = 1.0 / vocab_size
+    training_targets = [episode.query_value for task in train_tasks
+                        for episode in task.evaluation]
+    target_counts = Counter(training_targets)
+    majority_label = min(target_counts, key=lambda value: (-target_counts[value], value))
+    majority_logits = torch.full((vocab_size,), -30.0)
+    majority_logits[majority_label] = 0.0
+    majority_predictions = [torch.log_softmax(majority_logits, dim=-1)
+                            for _ in evaluation_task.evaluation]
+    majority_label_baseline = _score(majority_predictions, evaluation_task.evaluation)
     return {
         "schema_version": 1,
         "seed": seed,
@@ -339,18 +353,22 @@ def run_feedback_transfer_experiment(*, seed: int, train_task_count: int = 20,
         "train_seed_range": [min(all_train_seeds), max(all_train_seeds)],
         "evaluation_seed_range": [min(evaluation_seeds), max(evaluation_seeds)],
         "meta_training_loss_by_epoch": losses,
+        "meta_training_loss_components_by_epoch": loss_history,
         "parameter_group_weight_evolution": group_evolution,
         "parameter_group_norm_history": weight_history,
         "feedback_parameter_delta_l1_of_group_norms": feedback_delta,
         "feedback_parameter_delta_l2": group_evolution[
             "task_feedback_network"]["parameter_delta_l2"],
         "initial_state_dict_sha256": initial_state_dict_sha256,
+        "initial_state_dict": initial_state_dict,
         "trained_state_dict_sha256": _state_dict_sha256(model),
         "trained_state_dict": _serialize_state_dict(model),
         "conditions": conditions,
         "uniform_random_baseline": {"accuracy": random_accuracy,
                                     "expected_nll": float(torch.log(torch.tensor(
                                         vocab_size, dtype=torch.float32)))},
+        "majority_label_baseline": majority_label_baseline,
+        "majority_label": majority_label,
         "latest_write_oracle_accuracy": 1.0,
         "paired_deltas_full_minus_each_condition": paired_deltas,
         "state_norms_by_condition": {
@@ -361,11 +379,30 @@ def run_feedback_transfer_experiment(*, seed: int, train_task_count: int = 20,
             } for trace in traces_by_condition[name]]
             for name in traces_by_condition
         },
+        "event_fast_weight_updates": {
+            name: {
+                "support": [
+                    [{"update_delta": event["update_delta"].detach().cpu().tolist(),
+                      "update_norm": float(event["update_delta"].detach().norm()),
+                      "scope": event["scope"].detach().cpu().tolist()}
+                     for event in support_events]
+                    for support_events in traces_by_condition[name][0]["support_event_updates"]
+                ],
+                "heldout_queries": [
+                    [{"update_delta": event["update_delta"].detach().cpu().tolist(),
+                      "update_norm": float(event["update_delta"].detach().norm()),
+                      "scope": event["scope"].detach().cpu().tolist()}
+                     for event in trace["event_updates"]]
+                    for trace in traces_by_condition[name]
+                ],
+            }
+            for name in ("full", "fixed_weights")
+        },
         "task_state_after_support_l2": float(
             traces_by_condition["full"][-1]["task_state"].norm().detach()
         ),
-        "interpretation": "exploratory feasibility pilot only; no confirmatory gate is "
-                          "defined or passed by this result",
+        "interpretation": "per-seed observations only; inferential gates are evaluated "
+                          "by the frozen cohort aggregator",
     }
 
 
