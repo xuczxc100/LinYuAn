@@ -12,6 +12,7 @@ from lyacore.neural.profile_transfer import run_profile_transfer_seed
 from scripts.run_m3_confirmatory_v3 import (
     COHORTS,
     assert_frozen_status,
+    build_study_preflight,
     combine_m3_acceptance,
     git_blob_sha256,
     preflight_cohort,
@@ -50,7 +51,155 @@ def base_result(seed):
     }
 
 
+def study_preflight_fixture(
+    episode_starts=(1000, 2000), stream_hashes=("a" * 64, "b" * 64),
+):
+    preflights = {}
+    for cohort_id, episode_start, stream_hash in zip(
+            ("A", "B"), episode_starts, stream_hashes, strict=True):
+        seeds = list(COHORTS[cohort_id]["seeds"])
+        records = [{
+            "seed": seed,
+            "train_episode_seeds": [episode_start + index * 2],
+            "heldout_episode_seeds": [episode_start + index * 2 + 1],
+            "episode_count": 2,
+            "observable_signature_count": 1,
+        } for index, seed in enumerate(seeds)]
+        preflights[cohort_id] = {
+            "seeds": seeds,
+            "seed_records": records,
+            "total_unique_episode_seeds": len(seeds) * 2,
+            "total_unique_observable_signatures": len(seeds),
+            "observable_stream_sha256s": [stream_hash],
+        }
+    return preflights
+
+
 class M3ConfirmatoryPreflightTests(unittest.TestCase):
+    def test_observable_stream_digest_ignores_profile_context(self):
+        from scripts.run_m3_confirmatory_v3 import observable_stream_sha256
+
+        raw_signature = (((1, 4), (2, 7)), (), 1)
+        profile_signature = raw_signature + ((0.45, 0.45, 0.10),)
+        expected_payload = json.dumps({
+            "schema_version": 1,
+            "pairs": raw_signature[0],
+            "distractors": raw_signature[1],
+            "query_key": raw_signature[2],
+        }, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        self.assertEqual(observable_stream_sha256(raw_signature),
+                         hashlib.sha256(expected_payload).hexdigest())
+        self.assertEqual(observable_stream_sha256(raw_signature),
+                         observable_stream_sha256(profile_signature))
+        self.assertEqual(len(observable_stream_sha256(raw_signature)), 64)
+
+    def test_observable_stream_digest_rejects_unexpected_signature_fields(self):
+        from scripts.run_m3_confirmatory_v3 import observable_stream_sha256
+
+        valid_signature = (((1, 4),), (), 1)
+        with self.assertRaisesRegex(ValueError, "3 raw inputs and optional profile context"):
+            observable_stream_sha256(valid_signature + ("expected profile", "unexpected"))
+
+    def test_observable_stream_digest_rejects_malformed_signature_shapes(self):
+        from scripts.run_m3_confirmatory_v3 import observable_stream_sha256
+
+        valid_signature = (((1, 4),), (), 1)
+        malformed = (
+            list(valid_signature),
+            (((1,),), (), 1),
+            (((1, 4),), (), True),
+            (((1, 4),), (), 1, (0.5, 0.5)),
+            (((1, 4),), (), 1, (0.8, 0.3, -0.1)),
+        )
+        for signature in malformed:
+            with self.subTest(signature=signature), self.assertRaises(ValueError):
+                observable_stream_sha256(signature)
+
+    def test_study_preflight_rejects_malformed_stream_hash(self):
+        preflights = study_preflight_fixture(
+            stream_hashes=("not-a-sha256", "b" * 64))
+        with self.assertRaisesRegex(ValueError, "malformed observable stream signatures"):
+            build_study_preflight(preflights)
+
+    def test_study_preflight_rejects_inconsistent_episode_seed_count(self):
+        preflights = study_preflight_fixture()
+        preflights["A"]["total_unique_episode_seeds"] -= 1
+        with self.assertRaisesRegex(ValueError, "total episode seed count mismatch"):
+            build_study_preflight(preflights)
+
+    def test_study_preflight_rejects_cross_cohort_stream_collisions(self):
+        from scripts.run_m3_confirmatory_v3 import build_study_preflight
+
+        def cohort_preflight(cohort_id, episode_start, stream_hash):
+            seeds = list(COHORTS[cohort_id]["seeds"])
+            records = [{
+                "seed": seed,
+                "train_episode_seeds": [episode_start + index * 2],
+                "heldout_episode_seeds": [episode_start + index * 2 + 1],
+                "episode_count": 2,
+                "observable_signature_count": 1,
+            } for index, seed in enumerate(seeds)]
+            return {"seeds": seeds, "seed_records": records,
+                    "total_unique_episode_seeds": len(seeds) * 2,
+                    "total_unique_observable_signatures": len(seeds),
+                    "observable_stream_sha256s": [stream_hash]}
+
+        preflights = {
+            "A": cohort_preflight("A", 1000, "a" * 64),
+            "B": cohort_preflight("B", 2000, "a" * 64),
+        }
+        with self.assertRaisesRegex(ValueError, "cross-cohort observable stream collision"):
+            build_study_preflight(preflights)
+
+    def test_study_preflight_rejects_cross_cohort_episode_seed_collisions(self):
+        from scripts.run_m3_confirmatory_v3 import build_study_preflight
+
+        def cohort_preflight(cohort_id, episode_start, stream_hash):
+            seeds = list(COHORTS[cohort_id]["seeds"])
+            records = [{
+                "seed": seed,
+                "train_episode_seeds": [episode_start + index * 2],
+                "heldout_episode_seeds": [episode_start + index * 2 + 1],
+                "episode_count": 2,
+                "observable_signature_count": 1,
+            } for index, seed in enumerate(seeds)]
+            return {"seeds": seeds, "seed_records": records,
+                    "total_unique_episode_seeds": len(seeds) * 2,
+                    "total_unique_observable_signatures": len(seeds),
+                    "observable_stream_sha256s": [stream_hash]}
+
+        preflights = {
+            "A": cohort_preflight("A", 1000, "b" * 64),
+            "B": cohort_preflight("B", 1000, "c" * 64),
+        }
+        with self.assertRaisesRegex(ValueError, "cross-cohort episode seed collision"):
+            build_study_preflight(preflights)
+
+    def test_full_production_generators_have_disjoint_study_streams(self):
+        # Engineering preflight only; this is not held-out capability evidence.
+        preflights = {cohort_id: preflight_cohort(cohort_id)
+                      for cohort_id in ("A", "B")}
+        study = build_study_preflight(preflights)
+        self.assertEqual(preflights["A"]["total_unique_episode_seeds"], 9040)
+        self.assertEqual(preflights["B"]["total_unique_episode_seeds"], 9040)
+        self.assertEqual(study["cross_cohort_episode_seed_collision_count"], 0)
+        self.assertEqual(study["cross_cohort_observable_stream_collision_count"], 0)
+        self.assertTrue(study["cross_cohort_episode_seed_disjoint"])
+        self.assertTrue(study["cross_cohort_observable_stream_disjoint"])
+
+    def test_confirmation_preflights_both_cohorts_before_any_training(self):
+        from scripts.run_m3_confirmatory_v3 import run_confirmation
+
+        events = []
+        with patch("scripts.run_m3_confirmatory_v3.prepare_study_preflight",
+                   side_effect=lambda *_: events.append("global preflight") or {}), \
+                patch("scripts.run_m3_confirmatory_v3.run_cohort",
+                      side_effect=lambda root, cohort_id, artifact_dir, *, study_preflight:
+                      events.append(f"train {cohort_id}") or {"cohort": cohort_id}):
+            result = run_confirmation(Path("/repo"), Path("/artifacts"))
+        self.assertEqual(events, ["global preflight", "train A", "train B"])
+        self.assertEqual([item["cohort"] for item in result], ["A", "B"])
+
     def test_replay_run_rejects_fabricated_recorded_outcomes(self):
         recorded = {"seed": 4800, "predictions": [1, 2], "trained": "checkpoint"}
         with patch("scripts.run_m3_confirmatory_v3.run_feedback_transfer_experiment",
@@ -137,6 +286,39 @@ class M3ConfirmatoryPreflightTests(unittest.TestCase):
             preflights = {}
             for cohort_id, cohort in COHORTS.items():
                 seeds = list(cohort["seeds"])
+                episode_start = 1000 if cohort_id == "A" else 5000
+                preflights[cohort_id] = {
+                    "cohort": cohort_id, "seeds": seeds, "seed_count": len(seeds),
+                    "total_unique_episode_seeds": 40,
+                    "total_unique_observable_signatures": 20,
+                    "observable_stream_sha256s": [cohort_id[-1].lower() * 64],
+                    "seed_records": [{
+                        "seed": seed,
+                        "train_episode_seeds": [episode_start + index * 2],
+                        "heldout_episode_seeds": [episode_start + index * 2 + 1],
+                        "episode_count": 2,
+                        "observable_signature_count": 1,
+                    } for index, seed in enumerate(seeds)],
+                }
+            global_source_hashes = {
+                path: sha256(root / path)
+                for path in sorted({source for cohort in COHORTS.values()
+                                    for source in cohort["sources"]})
+            }
+            study_doc = {
+                "schema_version": 1, "revision": revision,
+                "protocol_document_sha256": git_blob_sha256(
+                    root, revision, "docs/protocols/m3_confirmatory_v3.md"),
+                "source_sha256": global_source_hashes, "runtime": runtime,
+                "preflight": build_study_preflight(preflights),
+            }
+            study_path = artifact_dir / "study_preflight.json"
+            study_bytes = json.dumps(study_doc, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode() + b"\n"
+            study_path.write_bytes(study_bytes)
+            study_hash = hashlib.sha256(study_bytes).hexdigest()
+            for cohort_id, cohort in COHORTS.items():
+                seeds = list(cohort["seeds"])
                 source_hashes = {path: sha256(root / path) for path in cohort["sources"]}
                 doc_hash = git_blob_sha256(
                     root, revision, "docs/protocols/m3_confirmatory_v3.md")
@@ -150,17 +332,14 @@ class M3ConfirmatoryPreflightTests(unittest.TestCase):
                     "bootstrap_draws": cohort["bootstrap_draws"],
                     "protocol_document_sha256": doc_hash,
                     "source_sha256": source_hashes,
+                    "study_preflight_sha256": study_hash,
                 }
                 protocol_hash = protocol_digest(protocol, source_hashes)
-                preflight = {
-                    "cohort": cohort_id, "seeds": seeds, "seed_count": len(seeds),
-                    "total_unique_episode_seeds": 10, "total_unique_observable_signatures": 10,
-                    "seed_records": [{"seed": seed} for seed in seeds],
-                }
-                preflights[cohort_id] = preflight
+                preflight = preflights[cohort_id]
                 preflight_doc = {
                     "schema_version": 1, "cohort": cohort_id, "revision": revision,
                     "protocol_sha256": protocol_hash, "source_sha256": source_hashes,
+                    "study_preflight_sha256": study_hash,
                     "runtime": runtime, "preflight": preflight,
                 }
                 preflight_path = artifact_dir / f"cohort_{cohort_id}_preflight.json"
@@ -207,10 +386,11 @@ class M3ConfirmatoryPreflightTests(unittest.TestCase):
                     "cohort_pass": True, "cohort": cohort_id, "revision": revision,
                     "protocol": protocol, "protocol_sha256": protocol_hash,
                     "source_sha256": source_hashes, "runtime": runtime,
+                    "study_preflight": {"path": str(study_path), "sha256": study_hash},
                     "preflight": {"path": str(preflight_path),
                                   "sha256": preflight_hash, "seed_count": len(seeds),
-                                  "unique_episode_seeds": 10,
-                                  "unique_observable_signatures": 10},
+                                  "unique_episode_seeds": 40,
+                                  "unique_observable_signatures": 20},
                     "journal": {"path": str(journal_path),
                                 "sha256": sha256(journal_path),
                                 "completed_seed_count": len(seeds), "seeds": seeds},

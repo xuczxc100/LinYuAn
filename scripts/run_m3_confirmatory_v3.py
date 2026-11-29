@@ -91,6 +91,10 @@ def verify_cohort_artifacts(
     errors: list[str] = []
     replayed_seeds: dict[str, list[int]] = {"A": [], "B": []}
     verified_artifacts: dict[str, str] = {}
+    expected_study: dict[str, Any] | None = None
+    expected_preflights: dict[str, dict[str, Any]] = {}
+    expected_study_sources: dict[str, str] | None = None
+    study_reference: tuple[str, str] | None = None
     try:
         assert_frozen_checkout(root)
         if git(root, "branch", "--show-current") != "main":
@@ -120,6 +124,38 @@ def verify_cohort_artifacts(
                 errors.append(f"{cohort_id}: source path set differs from frozen contract")
             expected_doc_hash = git_blob_sha256(
                 root, revision, "docs/protocols/m3_confirmatory_v3.md")
+            study_info = artifact["study_preflight"]
+            study_path = Path(study_info["path"])
+            study_hash = study_info["sha256"]
+            if not study_path.is_absolute():
+                errors.append(f"{cohort_id}: study preflight path must be absolute")
+            current_study_reference = (str(study_path), study_hash)
+            if study_reference is None:
+                study_reference = current_study_reference
+            elif study_reference != current_study_reference:
+                errors.append("cohort artifacts reference different study preflight files")
+            if not study_path.is_file() or sha256(study_path) != study_hash:
+                errors.append(f"{cohort_id}: study preflight file hash mismatch")
+            else:
+                study_doc = json.loads(study_path.read_text(encoding="utf-8"))
+                if expected_study is None:
+                    expected_preflights = {
+                        key: preflight_cohort(key) for key in ("A", "B")
+                    }
+                    expected_study = build_study_preflight(expected_preflights)
+                    all_source_paths = sorted({
+                        source for item in COHORTS.values()
+                        for source in item["sources"]
+                    })
+                    expected_study_sources = {
+                        path: sha256(root / path) for path in all_source_paths
+                    }
+                if (study_doc.get("revision") != revision
+                        or study_doc.get("protocol_document_sha256") != expected_doc_hash
+                        or study_doc.get("source_sha256") != expected_study_sources
+                        or study_doc.get("runtime") != runtime_config()
+                        or study_doc.get("preflight") != expected_study):
+                    errors.append(f"{cohort_id}: study preflight differs from frozen generators")
             expected_protocol = {
                 "version": "m3-confirmatory-v3",
                 "cohort": cohort_id,
@@ -130,6 +166,7 @@ def verify_cohort_artifacts(
                 "bootstrap_draws": COHORTS[cohort_id]["bootstrap_draws"],
                 "protocol_document_sha256": expected_doc_hash,
                 "source_sha256": sources,
+                "study_preflight_sha256": study_hash,
             }
             if protocol != expected_protocol:
                 errors.append(f"{cohort_id}: protocol fields differ from frozen contract")
@@ -165,10 +202,12 @@ def verify_cohort_artifacts(
                 if (preflight_doc.get("revision") != artifact.get("revision")
                         or preflight_doc.get("protocol_sha256") != artifact.get("protocol_sha256")
                         or preflight_doc.get("source_sha256") != sources
+                        or preflight_doc.get("study_preflight_sha256") != study_hash
                         or preflight_doc.get("runtime") != artifact.get("runtime")
                         or preflight_doc.get("preflight", {}).get("seeds") != expected_seeds):
                     errors.append(f"{cohort_id}: preflight metadata/split mismatch")
-                if preflight_doc.get("preflight") != preflight_cohort(cohort_id):
+                if (expected_preflights.get(cohort_id) is None
+                        or preflight_doc.get("preflight") != expected_preflights[cohort_id]):
                     errors.append(f"{cohort_id}: preflight does not match frozen generator")
 
             preflight_records: dict[int, dict[str, Any]] = {}
@@ -709,6 +748,40 @@ def validate_run_preflight_binding(
         raise RuntimeError(f"cohort {cohort_id} preflight episode-count mismatch for {seed}")
 
 
+def observable_stream_sha256(signature: tuple[Any, ...]) -> str:
+    """Hash the canonical A/B shared observable inputs, excluding B profile context."""
+    if not isinstance(signature, tuple) or len(signature) not in (3, 4):
+        raise ValueError(
+            "observable signature must be a tuple with 3 raw inputs and optional profile context")
+    pairs, distractors, query_key = signature[:3]
+    if (not isinstance(pairs, tuple) or not pairs
+            or not isinstance(distractors, tuple)
+            or type(query_key) is not int):
+        raise ValueError("observable signature has malformed raw input containers")
+    for writes in (pairs, distractors):
+        if any(not isinstance(pair, tuple) or len(pair) != 2
+               or any(type(value) is not int or value < 0 for value in pair)
+               for pair in writes):
+            raise ValueError("observable signature writes must be pairs of non-negative integers")
+    if not any(key == query_key for key, _value in (*pairs, *distractors)):
+        raise ValueError("observable signature query key has no visible write")
+    if len(signature) == 4:
+        profile = signature[3]
+        if (not isinstance(profile, tuple) or len(profile) != 3
+                or any(type(value) not in (int, float) or not math.isfinite(value)
+                       or value < 0 for value in profile)
+                or abs(sum(profile) - 1.0) > 1e-6):
+            raise ValueError("observable signature profile context must be a 3-value simplex")
+    canonical = json.dumps({
+        "schema_version": 1,
+        "pairs": pairs,
+        "distractors": distractors,
+        "query_key": query_key,
+    }, sort_keys=True, separators=(",", ":"),
+       ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def preflight_cohort(
     cohort_id: str, *, seeds: tuple[int, ...] | None = None,
     config: dict[str, Any] | None = None,
@@ -854,12 +927,143 @@ def preflight_cohort(
         "seed_records": records,
         "total_unique_episode_seeds": len(all_episode_seeds),
         "total_unique_observable_signatures": len(all_signatures),
+        "observable_stream_sha256s": sorted({
+            observable_stream_sha256(signature) for signature in all_signatures
+        }),
         "all_episode_seed_sets_disjoint": True,
         "all_observable_stream_sets_disjoint": True,
     }
 
 
-def run_cohort(root: Path, cohort_id: str, artifact_dir: Path) -> dict[str, Any]:
+def build_study_preflight(preflights: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Validate cross-cohort split and raw observable-stream disjointness."""
+    if set(preflights) != set(COHORTS):
+        raise ValueError("study preflight must contain exactly cohorts A and B")
+    episode_seeds: dict[str, set[int]] = {}
+    for cohort_id, preflight in preflights.items():
+        cohort = COHORTS[cohort_id]
+        expected_seeds = list(cohort["seeds"])
+        records = preflight.get("seed_records")
+        if (not isinstance(records, list) or not records
+                or any(not isinstance(record, dict) for record in records)
+                or [record.get("seed") for record in records] != expected_seeds
+                or preflight.get("seeds") != expected_seeds):
+            raise ValueError(f"cohort {cohort_id} preflight seed set/order mismatch")
+        flattened: list[int] = []
+        signature_count = 0
+        for record in records:
+            train = record.get("train_episode_seeds")
+            heldout = record.get("heldout_episode_seeds")
+            if (not isinstance(train, list) or not isinstance(heldout, list)
+                    or any(type(seed) is not int for seed in train + heldout)
+                    or train != sorted(set(train)) or heldout != sorted(set(heldout))):
+                raise ValueError(f"cohort {cohort_id} preflight missing/canonical episode seed sets")
+            if set(train) & set(heldout):
+                raise ValueError(f"cohort {cohort_id} train/held-out episode seed overlap")
+            episode_count = record.get("episode_count")
+            if (type(episode_count) is not int
+                    or episode_count != len(train) + len(heldout)):
+                raise ValueError(f"cohort {cohort_id} episode count mismatch")
+            record_signature_count = record.get("observable_signature_count")
+            if (type(record_signature_count) is not int or record_signature_count < 1):
+                raise ValueError(f"cohort {cohort_id} invalid observable signature count")
+            signature_count += record_signature_count
+            flattened.extend(train)
+            flattened.extend(heldout)
+        if len(flattened) != len(set(flattened)):
+            raise ValueError(f"cohort {cohort_id} episode seed reused across model seeds")
+        total_episode_seeds = preflight.get("total_unique_episode_seeds")
+        if (type(total_episode_seeds) is not int
+                or total_episode_seeds != len(flattened)):
+            raise ValueError(f"cohort {cohort_id} total episode seed count mismatch")
+        total_signatures = preflight.get("total_unique_observable_signatures")
+        if type(total_signatures) is not int or total_signatures != signature_count:
+            raise ValueError(f"cohort {cohort_id} total observable signature count mismatch")
+        episode_seeds[cohort_id] = set(flattened)
+        stream_hashes = preflight.get("observable_stream_sha256s")
+        if (not isinstance(stream_hashes, list) or not stream_hashes
+                or any(not isinstance(value, str) or len(value) != 64
+                       or any(char not in "0123456789abcdef" for char in value)
+                       for value in stream_hashes)
+                or stream_hashes != sorted(set(stream_hashes))
+                or len(stream_hashes) > signature_count):
+            raise ValueError(f"cohort {cohort_id} malformed observable stream signatures")
+
+    seed_collisions = episode_seeds["A"] & episode_seeds["B"]
+    if seed_collisions:
+        raise ValueError("cross-cohort episode seed collision")
+    stream_collisions = (
+        set(preflights["A"]["observable_stream_sha256s"])
+        & set(preflights["B"]["observable_stream_sha256s"])
+    )
+    if stream_collisions:
+        raise ValueError("cross-cohort observable stream collision")
+    return {
+        "schema_version": 1,
+        "cohorts": preflights,
+        "cross_cohort_episode_seed_disjoint": True,
+        "cross_cohort_observable_stream_disjoint": True,
+        "total_unique_episode_seeds": sum(len(values) for values in episode_seeds.values()),
+        "cross_cohort_episode_seed_collision_count": 0,
+        "cross_cohort_observable_stream_collision_count": 0,
+    }
+
+
+def prepare_study_preflight(root: Path, artifact_dir: Path) -> dict[str, Any]:
+    """Freeze both cohort generators and globally validate splits before training."""
+    if torch.cuda.is_available():
+        raise RuntimeError("frozen v3 confirmation requires CPU execution")
+    if git(root, "branch", "--show-current") != "main":
+        raise RuntimeError("confirmation must run from main")
+    try:
+        assert_frozen_checkout(root)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    torch.set_num_threads(1)
+    revision = git(root, "rev-parse", "HEAD")
+    source_paths = sorted({path for cohort in COHORTS.values()
+                           for path in cohort["sources"]})
+    source_hashes = {path: sha256(root / path) for path in source_paths}
+    protocol_document_hash = sha256(root / "docs/protocols/m3_confirmatory_v3.md")
+    preflights = {cohort_id: preflight_cohort(cohort_id)
+                  for cohort_id in ("A", "B")}
+    study = build_study_preflight(preflights)
+    artifact = {
+        "schema_version": 1,
+        "revision": revision,
+        "protocol_document_sha256": protocol_document_hash,
+        "source_sha256": source_hashes,
+        "runtime": runtime_config(),
+        "preflight": study,
+    }
+    payload = json.dumps(artifact, sort_keys=True, separators=(",", ":"),
+                         allow_nan=False).encode("utf-8") + b"\n"
+    digest = hashlib.sha256(payload).hexdigest()
+    path = artifact_dir / "study_preflight.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        if path.read_bytes() != payload:
+            raise RuntimeError("existing study preflight differs from frozen configuration")
+    else:
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_bytes(payload)
+        temporary.replace(path)
+    return {"path": str(path.resolve()), "sha256": digest, "artifact": artifact}
+
+
+def run_confirmation(root: Path, artifact_dir: Path,
+                     cohort_ids: tuple[str, ...] = ("A", "B")) -> list[dict[str, Any]]:
+    """Complete both-cohort preflight before dispatching any optimizer work."""
+    if not cohort_ids or any(cohort_id not in COHORTS for cohort_id in cohort_ids):
+        raise ValueError("confirmation requires one or more known cohorts")
+    study_preflight = prepare_study_preflight(root, artifact_dir)
+    return [run_cohort(root, cohort_id, artifact_dir,
+                       study_preflight=study_preflight)
+            for cohort_id in cohort_ids]
+
+
+def run_cohort(root: Path, cohort_id: str, artifact_dir: Path, *,
+               study_preflight: dict[str, Any]) -> dict[str, Any]:
     cohort = COHORTS[cohort_id]
     if torch.cuda.is_available():
         raise RuntimeError("frozen v3 confirmation requires CPU execution")
@@ -873,7 +1077,28 @@ def run_cohort(root: Path, cohort_id: str, artifact_dir: Path) -> dict[str, Any]
 
     torch.set_num_threads(1)
     source_hashes = {path: sha256(root / path) for path in cohort["sources"]}
-    protocol_doc_hash = sha256(root / "docs/protocols/m3_confirmatory_v3.md")
+    revision = git(root, "rev-parse", "HEAD")
+    study_artifact = study_preflight.get("artifact")
+    if not isinstance(study_artifact, dict):
+        raise RuntimeError("missing frozen study preflight artifact")
+    study_payload = json.dumps(study_artifact, sort_keys=True, separators=(",", ":"),
+                               allow_nan=False).encode("utf-8") + b"\n"
+    study_digest = hashlib.sha256(study_payload).hexdigest()
+    study_path = Path(study_preflight.get("path", ""))
+    if (study_digest != study_preflight.get("sha256")
+            or not study_path.is_file() or study_path.read_bytes() != study_payload
+            or study_artifact.get("revision") != revision
+            or study_artifact.get("runtime") != runtime_config()):
+        raise RuntimeError("study preflight artifact is not bound to frozen runtime/source")
+    preflight = study_artifact["preflight"]["cohorts"].get(cohort_id)
+    if not isinstance(preflight, dict):
+        raise RuntimeError(f"study preflight missing cohort {cohort_id}")
+    if (study_artifact.get("source_sha256") != {
+            path: sha256(root / path) for path in sorted({
+                source for item in COHORTS.values() for source in item["sources"]})
+        } or study_artifact.get("protocol_document_sha256") !=
+            sha256(root / "docs/protocols/m3_confirmatory_v3.md")):
+        raise RuntimeError("study preflight source/protocol hashes changed")
     protocol = {
         "version": "m3-confirmatory-v3",
         "cohort": cohort_id,
@@ -882,15 +1107,15 @@ def run_cohort(root: Path, cohort_id: str, artifact_dir: Path) -> dict[str, Any]
         "config": cohort["config"],
         "bootstrap_seed": cohort["bootstrap_seed"],
         "bootstrap_draws": cohort["bootstrap_draws"],
-        "protocol_document_sha256": protocol_doc_hash,
+        "protocol_document_sha256": sha256(root / "docs/protocols/m3_confirmatory_v3.md"),
         "source_sha256": source_hashes,
+        "study_preflight_sha256": study_digest,
     }
     protocol_hash = protocol_digest(protocol, source_hashes)
-    revision = git(root, "rev-parse", "HEAD")
-    preflight = preflight_cohort(cohort_id)
     preflight_artifact = {
         "schema_version": 1, "cohort": cohort_id, "revision": revision,
         "protocol_sha256": protocol_hash, "source_sha256": source_hashes,
+        "study_preflight_sha256": study_digest,
         "runtime": runtime_config(), "preflight": preflight,
     }
     preflight_bytes = json.dumps(preflight_artifact, sort_keys=True,
@@ -957,6 +1182,7 @@ def run_cohort(root: Path, cohort_id: str, artifact_dir: Path) -> dict[str, Any]
         "protocol_sha256": protocol_hash,
         "source_sha256": source_hashes,
         "runtime": runtime_config(),
+        "study_preflight": {"path": str(study_path), "sha256": study_digest},
         "preflight": {"path": str(preflight_path), "sha256": preflight_hash,
                       "seed_count": preflight["seed_count"],
                       "unique_episode_seeds": preflight["total_unique_episode_seeds"],
@@ -1084,11 +1310,11 @@ def main() -> int:
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     cohorts = ("A", "B") if args.cohort == "all" else (args.cohort,)
-    for cohort_id in cohorts:
-        if args.stage == "pilot":
+    if args.stage == "pilot":
+        for cohort_id in cohorts:
             run_pilot(root, cohort_id, args.artifact_dir)
-        else:
-            run_cohort(root, cohort_id, args.artifact_dir)
+    else:
+        run_confirmation(root, args.artifact_dir, tuple(cohorts))
     if args.stage == "confirm" and args.cohort == "all":
         cohort_artifacts = []
         for cohort_id in ("A", "B"):
