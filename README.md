@@ -6,6 +6,10 @@ LYACore is a research project exploring a persistent, plastic, modular cognitive
 
 ## Project status
 
+- Governing research charter: `docs/RESEARCH_CHARTER.md`
+- Dated evidence handoff: `docs/PROJECT_STATE.md`
+- Capability gates and limitations: `docs/ACCEPTANCE_MATRIX.md`, `docs/KNOWN_LIMITATIONS.md`
+- Research decisions and worker preflight: `docs/RESEARCH_DECISIONS.md`, `docs/WORKER_HANDOFF.md`
 - Requirements baseline: `docs/PRD.md`
 - Initial mathematical architecture: `docs/architecture/neural-core-v0.1.md`
 - Component boundaries: `docs/architecture/overview.md`

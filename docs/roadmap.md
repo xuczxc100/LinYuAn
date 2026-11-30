@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: research sequence; no dates or cognitive-status claims. Progress uses proposed → implemented → tested → supported by results. M2 review and CI are complete on the reviewed baseline. M3–M6 ordering was adjusted on 2026-11-28 because M4 depends on demonstrated event-level plasticity. The narrow synthetic delayed-association modulation gate passed, but the broader M3 affect/motivation/personality and task-generalization gate remains open.
+Status: research sequence; no dates or cognitive-status claims. Progress uses proposed → implemented → tested → supported by results. The governing research/claim boundary is `docs/RESEARCH_CHARTER.md`; dated evidence is `docs/PROJECT_STATE.md`, and capability gates are indexed in `docs/ACCEPTANCE_MATRIX.md`. M2 review and CI are complete on the reviewed baseline. M3–M6 ordering was adjusted on 2026-11-28 because M4 depends on demonstrated event-level plasticity. Narrow synthetic plasticity and some in-family motivation gates have passed within their specified task scopes, but broader M3 affect/motivation/personality and task-generalization gates remain open. M3-R2's proposed multi-objective benchmark failed validity gates (a)–(e) and correctly stopped before neural training; see task `t_5968cbc6` and its immutable report/artifacts. M3 and M3–M6 are not verified.
 
 ## M0 — Project foundation (completed)
 
