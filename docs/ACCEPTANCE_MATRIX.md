@@ -1,6 +1,12 @@
 # LYACore Acceptance Matrix
 
-Status snapshot: 2026-12-01. This matrix distinguishes artifacts from evidence and does not change or replace formal gates in `docs/EXPERIMENTS.md`, frozen protocols, or task artifacts. A stage/task marked Done is not a capability acceptance decision.
+Status snapshot: 2026-12-02. This matrix distinguishes artifacts from evidence and does not change or replace frozen scientific gates in `docs/EXPERIMENTS.md`, frozen protocols, or task artifacts. Authorization tiers and formal receipt integrity are defined in `docs/policies/authorization-and-review-receipts.md`. A stage/task marked Done is not a capability acceptance decision.
+
+## Authorization and assurance tiers
+
+The Supervisor retains authority for ordinary work within existing Charter §13 scope and budgets; Owner approval is reserved for the decisions listed there. The Owner decision dated 2026-12-02 authorizes a bounded class of synthetic exploratory training with explicit isolation, network/data, CPU/RAM/time/resource, independent-review, provenance, and Exploratory-only claim controls. This does not require fresh case-by-case Owner approval for every ordinary delegated task.
+
+Future formal confirmation receipts must meet the owner/admin-directed authorship and provenance requirements in the policy, separately from the frozen scientific capability gates. These receipt controls are additive process integrity: they do not replace, extend, or amend any scientific gate and do not retroactively relabel historical outcomes. Preserve every preregistered gate, threshold, estimand, statistical method, split rule, and historical result exactly.
 
 | Capability / stage | Current status | Evidence and scope | Gate still required |
 |---|---|---|---|
@@ -26,8 +32,8 @@ Status snapshot: 2026-12-01. This matrix distinguishes artifacts from evidence a
 
 ## Evidence rules
 
-1. Preserve the original six M3 gates, their thresholds, estimands, bootstrap method, and conjunctive decision rule. Any proposed validity amendment is documented separately and awaits owner approval; never rewrite the original result.
+1. Preserve the original six M3 scientific gates, their thresholds, estimands, bootstrap method, split rules, and conjunctive decision rule exactly. Owner-directed receipt authorship/provenance controls are separate process-integrity prerequisites for future formal receipts, not a replacement or extension of those gates. Any proposed validity amendment is documented separately and awaits owner approval; never rewrite the original result.
 2. A green unit test verifies a software property, not a psychological construct. A changed parameter verifies an update path, not meaningful learning. A successful tool call or a task status verifies neither implementation quality nor end-to-end safety.
-3. Every confirmation record identifies exact code/config/data hashes, train/validation/test seed blocks, exclusions, baselines, ablations, statistical method, and reproduction commands. Keep exploratory and confirmatory evidence separate.
+3. Every future formal confirmation receipt identifies exact code/config/data hashes, train/validation/test seed blocks, exclusions, baselines, ablations, statistical method, and reproduction commands, with owner/admin-managed reviewer authorship trust. Keep exploratory and confirmatory evidence separate; new receipt requirements do not retroactively relabel prior results.
 4. Security acceptance requires actual isolation and negative tests. Same UID, Python object-level checks, and resource limits do not alone constitute a sandbox.
 5. Before each integration/acceptance decision, refresh repository HEAD/status, Kanban status/comments/runs, active worktree ownership, test environment, CI, and hardware availability.

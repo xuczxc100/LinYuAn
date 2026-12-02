@@ -1,10 +1,11 @@
 # LYACore Project State
 
-Snapshot date: 2026-12-01 (CST). This is a dated, evidence-indexed handoff, not a claim of completion. Re-check repository, worktrees, Kanban, experiments, and runtime before making future decisions.
+Snapshot date: 2026-12-02 (CST). This is a dated, evidence-indexed handoff, not a claim of completion. Re-check repository, worktrees, Kanban, experiments, and runtime before making future decisions.
 
 ## Authority and source of truth
 
 - Project mission and claim boundary: `docs/RESEARCH_CHARTER.md`.
+- Authorization tiers and formal receipt trust contract: `docs/policies/authorization-and-review-receipts.md`. The Supervisor may authorize ordinary work within existing Charter scope/budgets; Owner approval is reserved for §13 decisions. The Owner decision dated 2026-12-02 authorizes a bounded synthetic exploratory-training class subject to explicit controls; this is not a case-by-case Owner-approval requirement for every ordinary task.
 - User requirements baseline and privacy/retention constraints: `docs/PRD.md`.
 - Current project sequence: `docs/roadmap.md`.
 - Experiment methods, raw-result index, and measured limitations: `docs/EXPERIMENTS.md` and the referenced result artifacts.
@@ -24,6 +25,12 @@ Snapshot date: 2026-12-01 (CST). This is a dated, evidence-indexed handoff, not 
 - M3-R2 task `t_5968cbc6` is Done as a fail-closed stop report. Its recorded gates (a) exact oracle vs enumeration, (b) profile-specific optimal behavior, (c) multiple nondominated policies/no universal fixed policy, (d) high/low value-of-information contrast, and (e) causal delayed-history/dynamic-shift validation all failed. Gate (f) had only a local reward-semantics check. Its prototype covered six fixed sequential policies and did not implement the required dynamic history-dependent policy-tree protocol. One exploratory Core/neural study was conditionally authorized only if the benchmark validity gates passed; because gates (a)–(e) failed, that authorization condition was not met and no Core/neural training was executed.
 - M3-R2 focused tests: 11/11 passed; R1 reference tests: 10/10 passed; compile/py_compile/diff-check passed. Full unittest suite: 139 run, 62 skipped, 3 import errors due to missing PyTorch; suite failed. The report and raw ZIP were attached and byte-checked by that task; its independent review cycle 3 passed only the accuracy/traceability of the stop report, not benchmark validity.
 - M3 and M3–M6 remain unverified. Do not promote R2, its report, or its Done status into evidence of personality, affect, motivation, benchmark validity, or Core capability.
+
+## Receipt integrity status (2026-12-02)
+
+- Frozen scientific capability gates, thresholds, estimands, statistical methods, split rules, and historical results remain unchanged. The owner/admin-directed authorship and provenance contract for future formal confirmation receipts is additive process integrity, distinct from the scientific gates; it neither replaces nor extends a gate and does not retroactively relabel any result.
+- Future formal receipts must bind exact source/cleanliness, protocol, configuration, data/splits, runtime/software record, result, and review identity/verdict. No worker-created trust anchor is accepted; hashes prove content identity only. A reviewer signature is not hardware attestation, and no TPM/TEE measurement chain is currently established.
+- Formal receipt guard `t_f0ba3c91` remains historically **Blocked**. That record does not block separately authorized exploratory work satisfying its bounded controls; no receipt verifier or trust root is implemented by the documentation.
 
 ## Stage evidence (bounded scope only)
 
