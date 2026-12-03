@@ -5,7 +5,7 @@ Status: requirements baseline. Narrow M2–M6 research prototypes and results ar
 
 ## Purpose
 
-Research an artificial cognitive architecture in which a persistent, independently stored Core state performs internal state updates, memory selection, learning, and action selection. An optional LLM Gateway translates language and executes authorized tools, but must not be treated as the source of the Core's identity or high-level decisions.
+Research an artificial cognitive architecture in which a persistent, independently stored Core state performs internal state updates, memory selection, learning, and action selection. The Core may use a small pinned pretrained neural/Transformer backbone internally, subject to controlled comparisons that separate pretrained representation from subsequent Core learning. This internal backbone is distinct from an optional external LLM Gateway, which translates language and executes authorized tools but must not be treated as the source of the Core's identity or high-level decisions.
 
 This is a functional modeling project. It does not assume or claim subjective experience, biological equivalence, or human-level cognition.
 
@@ -13,7 +13,8 @@ This is a functional modeling project. It does not assume or claim subjective ex
 
 - Maintain a persistent cognitive state independently of any language model session.
 - Explore recurrent state, memory, affect-like dimensions, motivations, self/world models, attention, and decision policies as computational constructs.
-- Test fast adaptation and slower parameter learning under explicit, reproducible objectives.
+- Explore fast adaptation and slower parameter learning under explicit, reproducible objectives.
+- Compare preserved GRU baselines, randomly initialized Transformers, frozen pretrained hidden-state backbones, LoRA/adapters, event-level plasticity, and bounded continual learning; do not classify a prompt/persona wrapper as a cognitive Core.
 - Keep the Core/Gateway interface replaceable and versioned.
 - Support snapshots, replay, resource limits, data export/deletion, and recovery.
 - Evaluate capabilities with task-level metrics and baselines rather than anthropomorphic interpretation.

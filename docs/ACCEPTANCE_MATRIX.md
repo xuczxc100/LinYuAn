@@ -1,6 +1,6 @@
 # LYACore Acceptance Matrix
 
-Status snapshot: 2026-12-02. This matrix distinguishes artifacts from evidence and does not change or replace frozen scientific gates in `docs/EXPERIMENTS.md`, frozen protocols, or task artifacts. Authorization tiers and formal receipt integrity are defined in `docs/policies/authorization-and-review-receipts.md`. A stage/task marked Done is not a capability acceptance decision.
+Status snapshot: 2026-12-03. This matrix distinguishes artifacts from evidence and does not change or replace frozen scientific gates in `docs/EXPERIMENTS.md`, frozen protocols, or task artifacts. Authorization tiers and formal receipt integrity are defined in `docs/policies/authorization-and-review-receipts.md`. A stage/task marked Done is not a capability acceptance decision.
 
 ## Authorization and assurance tiers
 
@@ -24,6 +24,7 @@ Future formal confirmation receipts must meet the owner/admin-directed authorshi
 | M6 bounded runtime | Implemented / tested as bounded Linux runner only | Fork/rlimit/time/input/output limits documented | Real OS sandbox/isolation and negative network/filesystem/privilege tests; no claim from same-UID fork or RLIMIT alone |
 | Persistent raw event / cognitive memory system | Not fully implemented | Optional structured synthetic journal and replay prototype | User controls, consent, access/retention/deletion, provenance, autobiographical memory and replay-vs-real distinction |
 | Self/world model and independent reasoning | Not implemented as validated capabilities | Architectural hypotheses only | Operational tasks, exact/reference baselines, causal/transfer evidence, independent review |
+| SLM-based Cognitive Core | Proposed research route; not implemented or validated | Owner-directed route in `docs/architecture/slm-cognitive-core-research.md`; no pretrained-backbone capability evidence yet | Pinned Base model provenance; hidden-state-only Core path; matched GRU/random/frozen/LoRA/plasticity controls; valid synthetic and held-out tasks; CPU/real-GPU cost measurements; independent review. Cannot satisfy/replace frozen M3 gates |
 | Autonomous motivation/goal formation and long-running Core | Not implemented / not verified | No background autonomous loop deployed | State-conditioned learned policy, bounded persistent runtime, explicit stop/control and goal-selection evidence |
 | Structural neuroplasticity/topology evolution | Deferred | No accepted structural evolution result | Resource-bounded mutations, snapshots, rollback, reproducible multi-task evidence |
 | Replaceable LLM Gateway and bidirectional tools | Not implemented as deployed system | Architecture/protocol prototypes only | Async/sync protocol, provenance, LLM replacement invariance, authorized executor, security tests |

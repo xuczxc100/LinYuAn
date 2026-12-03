@@ -21,6 +21,18 @@ Status: research sequence; no dates or cognitive-status claims. Progress uses pr
 - CPU baseline reproduced after installing the documented CPU wheel. The M2 held-out score remains modest; the GRU is an episodic classifier, not the persistent Core.
 - GTX 1070 Ti/CUDA remains unverified on hardware; CUDA 12.6 is only a compatibility candidate for Pascal, not a verified runtime.
 
+## Parallel research route — SLM-based Cognitive Core (proposed; not implemented)
+
+Detailed protocol and architecture: `docs/architecture/slm-cognitive-core-research.md`.
+
+- Preserve the existing GRU Core, checkpoints, protocols, raw data, and all historical successes/failures as immutable comparison evidence.
+- Evaluate exact Base checkpoints in priority order: SmolLM2-135M, SmolLM2-360M, Qwen3-0.6B-Base. Pin upstream revisions, weights/tokenizer/config/license digests; do not use Instruct/chat variants as substitutes.
+- Remove/bypass the LM Head for Core decisions; consume internal Transformer hidden representations. Integrate Core-owned memory, trainable affect/appraisal and motivation/goal modules, personality-conditioned attention/arbitration, and a single Core decision path. Persona prompting or ordinary text generation is not an implementation.
+- Compare the preserved GRU; parameter/capacity-matched randomly initialized Transformer; frozen pretrained backbone; LoRA/adapters; event-level dynamic plasticity; and bounded slow learning/replay. Attribute pretrained knowledge, task learning, event-local fast updates, and persistent parameter updates separately.
+- First gate: pinned-artifact/license audit, exact hidden-state-only load, source/runtime provenance, CPU resource/latency measurements, and safe isolated-runtime feasibility. No optimizer steps until task-specific data/oracle/split and OS-isolation/resource preflights pass.
+- Then test transfer on compatible existing synthetic tasks and new held-out task rules with exact/bounded oracles, disjoint IDs/signatures, fair baselines, causal interventions, ablations, and independent review. Do not change or satisfy/replace original M3 gates; exploratory claims remain scoped.
+- Measure CPU and actual GTX 1070 Ti 8GB inference/training separately. No GPU claim without a run on that hardware; quantify precision, memory peaks, throughput, context effects, load cost, and failures.
+
 ## M3 — Online plasticity and affect/motivation (broader gate open)
 
 - Keep distinct immediate recurrent state, event-local fast weights, and meta-trained slow parameters.

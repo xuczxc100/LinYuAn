@@ -1,6 +1,6 @@
 # LYACore Project State
 
-Snapshot date: 2026-12-02 (CST). This is a dated, evidence-indexed handoff, not a claim of completion. Re-check repository, worktrees, Kanban, experiments, and runtime before making future decisions.
+Snapshot date: 2026-12-03 (CST). This is a dated, evidence-indexed handoff, not a claim of completion. Re-check repository, worktrees, Kanban, experiments, and runtime before making future decisions.
 
 ## Authority and source of truth
 
@@ -15,9 +15,8 @@ Snapshot date: 2026-12-02 (CST). This is a dated, evidence-indexed handoff, not 
 
 ## Repository snapshot
 
-- `origin/main` and local `main` were both `c6d090a54c062ffda919107b9a1aaa2e2bcd9673` (`fix: correct M3 summary consistency check`) after fetching `origin/main` on 2026-12-01.
-- The shared checkout had pre-existing untracked `tests/test_m3_reference.py` and a `.worktrees/` directory containing pre-existing Kanban worktrees. These were observed and left untouched. New work must use a distinct, isolated worktree and preserve unrelated files.
-- A documentation-only handoff worktree was created from that exact main revision: branch `docs/research-charter-20261201`, path `/mnt/data/code/project/StrawCoding/LinYuAn/.worktrees/research-charter-20261201`.
+- Current fetched `origin/main` is `199416a13582ec038c3907d7ba9ebed636089667` (`docs: integrate LYACore authorization and trust policy`). The shared checkout was still at `99ad68c78e871ea94c95025631ef0a955e9ca10e`, one commit behind, when this snapshot was prepared.
+- The shared checkout contains pre-existing untracked `tests/test_m3_reference.py` and `.worktrees/`; both were left untouched. Numerous Kanban worktrees exist; do not edit or reuse siblings. The SLM route documentation is isolated in `/mnt/data/code/project/StrawCoding/LinYuAn/.worktrees/slm-core-route-20261203` on branch `docs/slm-core-route-20261203` based on `origin/main`.
 
 ## Latest directly verified research outcome
 
@@ -32,6 +31,20 @@ Snapshot date: 2026-12-02 (CST). This is a dated, evidence-indexed handoff, not 
 - Future formal receipts must bind exact source/cleanliness, protocol, configuration, data/splits, runtime/software record, result, and review identity/verdict. No worker-created trust anchor is accepted; hashes prove content identity only. A reviewer signature is not hardware attestation, and no TPM/TEE measurement chain is currently established.
 - Formal receipt guard `t_f0ba3c91` remains historically **Blocked**. That record does not block separately authorized exploratory work satisfying its bounded controls; no receipt verifier or trust root is implemented by the documentation.
 
+## 2026-12-03 exploratory execution outcomes (non-confirmatory)
+
+- `t_ede6f770` attempted a separately authorized delayed-feedback Exploratory run: 2 seeds and 2,048 optimizer steps were executed. Subsequent independent review found the frozen global observable-signature gate had failed: within-split duplicate signatures were 1,989 in training and 954 in held-out data. The run is therefore **protocol-conformance FAIL / nonconforming Exploratory evidence**, not a valid pilot, not a Confirmation, and not M3 evidence. Preserve its raw/protocol/report and post-run guard correction; do not retroactively repair, relabel, or retrain on the same protocol/data.
+- `t_57ce61a0` stopped before training at 0 optimizer steps because the selected image was Python 3.12.15 without PyTorch, not the specified Python 3.11.15/PyTorch 2.14.1 CPU runtime. `t_8cf15db3` stopped at 0 optimizer steps because its invocation was root with full capabilities, reachable network, missing resource caps, and no Torch. Both remain blocked; no substitute isolation is implied.
+- These outcomes do not change the original frozen M3 gates, do not make the failed M3-R2 benchmark valid, and do not invalidate or satisfy unrelated historical evidence. The new SLM route has no implementation, model run, or validated capability result yet.
+- Current supervisor host probe: Linux 6.8.0-124-generic, 12 logical CPUs; `nvidia-smi` is unavailable. This host cannot provide GTX 1070 Ti measurements. It is not evidence about the separate target GPU's availability or compatibility.
+
+## SLM-based Cognitive Core route (owner direction, 2026-12-03)
+
+- Added as a separate proposed research track in `docs/architecture/slm-cognitive-core-research.md`, with roadmap and acceptance-matrix entries. Candidate order: SmolLM2-135M Base, SmolLM2-360M Base, Qwen3-0.6B-Base.
+- Intended architecture consumes pretrained hidden representations with the LM head removed/bypassed for Core decisions and integrates Core-owned memory, learnable affect/appraisal, motivation/goals, personality-conditioned attention/arbitration, event-fast plasticity, and bounded slow learning.
+- No SLM implementation or training has been performed by this documentation change. Phase 0 must pin model/revision/license and establish exact hidden-state load, CPU/resource feasibility, and task-specific sandbox/isolation before any optimizer step.
+- Comparison design preserves existing GRU results and separates capacity-matched random Transformer, frozen pretrained, LoRA, dynamic event plasticity, and persistent slow learning. This track does not replace, amend, or satisfy original M3 gates.
+
 ## Stage evidence (bounded scope only)
 
 - M0/M1: project scaffold and deterministic delayed-association harness exist; see roadmap and tests.
@@ -42,27 +55,25 @@ Snapshot date: 2026-12-02 (CST). This is a dated, evidence-indexed handoff, not 
 - M6: bounded Linux fork runner only; not a sandbox and does not isolate network/filesystem privileges. Structural topology evolution is deferred. Actual OS isolation and negative tests remain required.
 - Runtime/hardware: historical experiments were run on CPU with Python 3.11.15 and PyTorch 2.14.1+cpu; the current session checkout reports no compatible Torch install in the R2 environment, and GPU was not tested.
 
-## Kanban snapshot
+## Kanban snapshot and current research handoff
 
-Board `lyacore` listed 13 tasks: 7 Done, 4 Todo, 1 Blocked, 1 Archived. Relevant tasks:
+Live board `lyacore` contains numerous historical and active/blocked tasks; current results must be checked per task rather than summarized by task counts. Relevant tasks:
 
-- `t_5968cbc6` M3-R2: Done, failed validity gates, no training.
-- `t_c96b6bbf` M3-R1: Done within scope.
-- `t_630f5fbd` overall integration/final acceptance: Todo; latest recorded summary says acceptance gates remain unmet, no final HTML/URL, no commit/push.
-- `t_ebb85cd6` preliminary integration: Blocked pending M3 handoff/ownership; no repository edits.
-- `t_952c941a`, `t_969d0d2f`, `t_fed07d3a`: Todo review/revalidation/release children.
-- Other M2–M6 milestone cards are marked Done within their scoped task records, but that status does not override the explicit unresolved research/security gates.
+- `t_5968cbc6` M3-R2: Done as a fail-closed stop report; benchmark validity gates failed, no training.
+- `t_ede6f770` delayed-feedback neural study: blocked after a nonconforming 2,048-step run; frozen signature gate failed, as detailed above.
+- `t_57ce61a0` delayed-feedback study and `t_8cf15db3` goal-switching study: blocked before training at zero optimizer steps due runtime/isolation failures.
+- `t_630f5fbd` overall integration/final acceptance remains Todo; `t_ebb85cd6` preliminary integration remains Blocked. Neither is project completion.
+- Existing SLM route is documented in the isolated worktree. Phase 0 feasibility task `t_20ab822b` was just re-read on 2026-12-03 15:08 and is **running** as run 63 in `/mnt/data/code/project/StrawCoding/LinYuAn/.worktrees/t_20ab822b` (`wt/lyacore-slm-phase0-20261203`); no feasibility report/result is available yet.
 
-Historical task comments include dated operational constraints about not touching other workers' worktrees. Those constraints must be rechecked against current board events before any dispatch or integration; do not assume an old run is active or reuse a stale checkout.
+Historical task comments include constraints about not touching other workers' worktrees. Recheck current board events before any dispatch or integration; do not assume an old run is active or reuse a stale checkout.
 
 ## Immediate next actions
 
-1. Independently review this charter/state/roadmap documentation change.
-2. Treat M3-R2 redesign as a new bounded research iteration: start from the valid benchmark specification, state/history model, objective-vector math, and exhaustive oracle; test all validity gates before neural training. Preserve the failed R2 artifacts and do not reuse its invalid benchmark as evidence.
-3. Re-read original M3 formal gates and full result artifacts; do not alter them. Then assign exclusive file ownership and use a new isolated worktree/task for any implementation.
-4. Keep M3 affect/motivation/personality and task-family-generalization claims open until their original gates pass with required evidence.
-5. Only after appropriate M3 evidence is frozen and handed off, resume integration and independent review of M4–M6. Address actual identity, least privilege, filesystem/network isolation, bounded execution, negative tests, persistence recovery, and hardware verification as separate evidence gates.
-6. Do not integrate research implementation, deploy functionality, or claim acceptance while any applicable gate remains unmet. Documentation updates that accurately record failed gates may be committed under normal review and repository authorization. Follow project/owner authorization for any external release or irreversible operation.
+1. Resolve the independent-review findings on the SLM route and complete review of the exact updated documentation diff before integrating it.
+2. Await Phase 0 feasibility task `t_20ab822b` (run 63, currently running) for exact Base model revision/license/artifact facts, hidden-state-only execution-path plan, CPU/runtime feasibility, and task-specific sandbox/isolation assessment. That task prohibits model downloads, installation, model execution, data generation, optimizer steps, and GPU training; it does not authorize implementation or training.
+3. Preserve `t_ede6f770` as a nonconforming run; do not retrain or reinterpret it. Preserve the 0-step runtime blockers in `t_57ce61a0` and `t_8cf15db3`; any remediation requires fresh task-specific isolation/protocol checks and must not reuse failed data.
+4. Keep the original M3 gates and all historical results unchanged. Continue the original GRU/M3 validity work separately; do not make SLM results a substitute.
+5. Do not integrate SLM implementation, deploy functionality, or claim acceptance while applicable data, provenance, isolation, scientific, independent-review, or hardware gates remain unmet.
 
 ## Status vocabulary
 

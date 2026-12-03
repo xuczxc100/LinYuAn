@@ -7,16 +7,18 @@ Status: initial architecture with locally implemented protocol/runtime research 
 ```text
 Interface
    ↕ typed external events
-LLM Gateway (optional, untrusted adapter)
+External LLM Gateway (optional, untrusted I/O/tool adapter)
    ↕ versioned observations / proposed intents
-LYACore (state transition, memory proposals, candidate selection)
+LYACore (Core-owned state transition, memory, cognition, decisions)
+   ├─ optional internal pretrained/random neural backbone
+   └─ trainable plasticity, memory, personality/appraisal/motivation, arbitration
    ↕ state and learning events
 Memory & Learning (prototype currently in-process only)
    ↕ requests checked by policy
 Runtime / Policy (permissions, resource limits, persistence, shutdown)
 ```
 
-This diagram describes responsibility boundaries, not deployed services. The repository now contains a local Python reference Core plus separate research modules for trainable plasticity, replay/checkpointing, a versioned event contract, and a bounded event runner. There is still no Gateway, database service, autonomous/background runtime, or tool executor.
+This diagram describes responsibility boundaries, not deployed services. The repository contains a local Python reference Core plus separate research modules for trainable plasticity, replay/checkpointing, a versioned event contract, and a bounded event runner. An SLM-based internal backbone is an owner-directed proposed research route, not yet implemented or validated. There is still no deployed Gateway, database service, autonomous/background runtime, or tool executor.
 
 ## Event contract (v1 local prototype)
 
@@ -36,7 +38,7 @@ Core state and parameters are changed only by Core APIs. Gateway receives a read
 
 ## Initial local baseline
 
-`src/lyacore/core.py` remains the seeded equation-level reference and episode-local trace; it is not the trainable Core and has no learned personality/action policy. Separate experimental behavior is implemented in `src/lyacore/neural/plasticity.py` (M3 gate open), `src/lyacore/neural/continual.py` (M4), `src/lyacore/protocol.py` (M5 contract prototype), and `src/lyacore/runtime.py` (M6 bounded runner). These modules remain local research prototypes; the current M3 policy-shift benchmark is invalid for generalization, and M5/M6 are not production security isolation.
+`src/lyacore/core.py` remains the seeded equation-level reference and episode-local trace; it is not the trainable Core and has no learned personality/action policy. Separate experimental behavior is implemented in `src/lyacore/neural/plasticity.py` (M3 gate open), `src/lyacore/neural/continual.py` (M4), `src/lyacore/protocol.py` (M5 contract prototype), and `src/lyacore/runtime.py` (M6 bounded runner). The proposed SLM route is documented in `slm-cognitive-core-research.md`; no pretrained backbone integration exists yet. These modules remain local research prototypes; M3 gates remain open, and M5/M6 are not production security isolation.
 
 ## Deferred decisions
 

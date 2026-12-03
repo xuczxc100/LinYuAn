@@ -1,8 +1,10 @@
 # LYACore Known Limitations
 
-Snapshot date: 2026-12-01. This is a concise index; `docs/EXPERIMENTS.md`, frozen protocols, threat model, and raw result artifacts remain authoritative for details.
+Snapshot date: 2026-12-03. This is a concise index; `docs/EXPERIMENTS.md`, frozen protocols, threat model, and raw result artifacts remain authoritative for details.
 
 - The project is an early research prototype. No result establishes subjective consciousness, general intelligence, human-equivalent reasoning, or human-valid affect/personality.
+- The SLM-based Cognitive Core is a proposed route only: no pretrained Transformer backbone, hidden-state-only decision path, LoRA/dynamic-adapter Core, or SLM-specific CPU/GPU cost result is implemented or validated.
+- A 2026-12-03 delayed-feedback Exploratory run performed 2,048 optimizer steps but failed its frozen observable-signature conformance gate (same-split duplicate signatures were found after training); preserve it as nonconforming evidence, not a valid pilot or M3 result. Other attempted exploratory runs stopped at zero optimizer steps when runtime/isolation preflights failed.
 - M3-R2 benchmark validity was not established: exact oracle agreement, profile-specific optimal behavior, Pareto non-dominance, value-of-information contrasts, and causal history/dynamic-shift validation gates failed. No neural Core training ran under that task.
 - M3's original affect/motivation/personality and task-family-generalization gates remain open. Some narrow synthetic learning/plasticity and in-family motivation results are evidence only for their named tasks/configurations; other effects are weak, mixed, negative, or invalid as generalization evidence.
 - Existing personality/affect/motivation variables are operational computational proxies, not validated psychological constructs. Parameter changes and output perturbations alone are insufficient to establish capability.
