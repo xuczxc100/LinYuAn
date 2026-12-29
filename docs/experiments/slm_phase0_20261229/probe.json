@@ -1,0 +1,41 @@
+{
+  "class": "LlamaModel",
+  "parameters": 134515008,
+  "hidden_size": 576,
+  "unexpected_keys": [],
+  "load_seconds": 1.7,
+  "latency": {
+    "32": {
+      "seconds": 0.1985,
+      "tokens_per_second": 161.2,
+      "hidden_sha256": "438defeec8123bef7d368719fceb2015f90f721446c0774cc0ad1226fc0c6bec"
+    },
+    "128": {
+      "seconds": 0.6277,
+      "tokens_per_second": 203.9,
+      "hidden_sha256": "dc1464dabdfe699107af4b80b328643095370e2dba87f1d249594fa02cbf17f7"
+    },
+    "512": {
+      "seconds": 2.8807,
+      "tokens_per_second": 177.7,
+      "hidden_sha256": "858cd75fff78a27a5ef1a98bec154eacc3348b6121b62d76fa1e8e1a1cf5b0e9"
+    }
+  },
+  "peak_rss_mb": 1102.9,
+  "traditional_chinese_tokens": 20,
+  "versions": {
+    "torch": "2.14.1+cpu",
+    "transformers": "4.57.6"
+  },
+  "manifest": {
+    "config.json": "1d556eab73b69c7f11f64c557a2f9c6f440bd4c6b89bb2584a6b498c92603843",
+    "generation_config.json": "2056c988e990b0d13670f63f2f3b87b3b6d07edaf7a3416998ba27dab2d8a059",
+    "merges.txt": "0b54e8aa4e53d5383e2e4bc635a56b43f9647f7b13832d5d9ecd8f82dac4f510",
+    "model.safetensors": "80521b40281d6ce74e35c9282c22539e75aa0ac8578892b2a59955ef78d55da1",
+    "README.md": "d1ba68cae64a89b6b434b11526e6e2271ee5ffd2c914ec35ed515f9d84c6085c",
+    "special_tokens_map.json": "e786b595b9a23148bf1630df78d9037a048ea671e48bfd3549a1e3c233742bb3",
+    "tokenizer_config.json": "4bb9af56a342753d39374f4016a16574cab299fe088e896f425ce3c433f61424",
+    "tokenizer.json": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c",
+    "vocab.json": "82b84012e3add4d01d12ba14442026e49b8cbbaead1f79ecf3d919784f82dc79"
+  }
+}
