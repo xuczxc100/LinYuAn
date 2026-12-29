@@ -18,3 +18,4 @@ Snapshot date: 2026-12-03. This is a concise index; `docs/EXPERIMENTS.md`, froze
 - Integration/final acceptance remains incomplete. Refresh live Kanban/worktree state before relying on dated statuses.
 
 - (2026-12-29) M3 confirmatory v3 failed its affect, motivation, personality, profile-blind, dynamic personality weighting and factorial gates (`docs/EXPERIMENTS.md`). Several raw artifacts of that run and later pilots exist only on this host, outside Git.
+- (2026-12-29) SLM Phase 1: no arm, including a GRU, learned latest-write lookup; supersedes the statement above that no SLM path is implemented only for the hidden-state load and one readout study. There is still no SLM-based Core.

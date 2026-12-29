@@ -1,0 +1,321 @@
+{
+  "status": "ok",
+  "exit_code": 0,
+  "image_id": "sha256:d4bf079659822feced08d48c5208d260ac5323faa276dd0b856dd6b53a0aca71",
+  "seconds": 1632.62,
+  "argv": [
+    "docker",
+    "create",
+    "--name",
+    "lyacore-phase1",
+    "--pull",
+    "never",
+    "--network",
+    "none",
+    "--read-only",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+    "--user",
+    "65534:65534",
+    "--memory",
+    "8192m",
+    "--memory-swap",
+    "8192m",
+    "--cpus",
+    "6.0",
+    "--pids-limit",
+    "64",
+    "--ipc",
+    "private",
+    "--log-driver",
+    "none",
+    "--entrypoint",
+    "timeout",
+    "--tmpfs",
+    "/tmp:rw,noexec,nosuid,nodev,size=64m",
+    "--mount",
+    "type=bind,source=/mnt/data/Data/LYACore/models/SmolLM2-135M-93efa2f,target=/model,readonly",
+    "--mount",
+    "type=bind,source=/mnt/data/code/project/StrawCoding/LinYuAn/.worktrees/runner-20261229/sandbox,target=/code,readonly",
+    "sha256:d4bf079659822feced08d48c5208d260ac5323faa276dd0b856dd6b53a0aca71",
+    "-s",
+    "KILL",
+    "5415.0",
+    "python",
+    "/code/slm_phase1.py"
+  ],
+  "limits": {
+    "memory_mb": 8192,
+    "cpus": 6.0,
+    "pids": 64,
+    "tmp_mb": 64,
+    "wall_seconds": 5400.0,
+    "output_bytes": 8388608
+  },
+  "git_commit": "40592fed44a04000121e5f3c3072a3e9a4dd8f3f",
+  "git_status": "",
+  "sha256": {
+    "docs/protocols/slm_phase1_exploratory_v1.md": "9fb8c8627a578f3056871b3a5dd23e6578e96d49e24fcde1e139d48dd93f7fc3",
+    "sandbox/slm_phase1.py": "052df6719ce82e00f4496bddcaed1fe9b4410b40780cf023f6b85cfacbaeceb0",
+    "sandbox/slm_data.py": "8c8a1a6d2de98464893a2a624f6ddc60342aa9e809e7ceb3450121da19e82845",
+    "/mnt/data/Data/LYACore/models/SmolLM2-135M-93efa2f/SHA256SUMS": "8436aaec0a9d023d17552220fa42006ecb7f660dfbb12c8783a606d9e5a6b4a4"
+  },
+  "inspect": {
+    "Id": "a7aaf0228fc912d06a9b4168b75849192e5a66e539e2b12f5aac50b85ead1b54",
+    "Created": "2026-12-29T08:17:00.452738225Z",
+    "Path": "timeout",
+    "Args": [
+      "-s",
+      "KILL",
+      "5415.0",
+      "python",
+      "/code/slm_phase1.py"
+    ],
+    "State": {
+      "Status": "exited",
+      "Running": false,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": false,
+      "Dead": false,
+      "Pid": 0,
+      "ExitCode": 0,
+      "Error": "",
+      "StartedAt": "2026-12-29T08:17:00.611036185Z",
+      "FinishedAt": "2026-12-29T08:44:13.040525994Z"
+    },
+    "Image": "sha256:d4bf079659822feced08d48c5208d260ac5323faa276dd0b856dd6b53a0aca71",
+    "ResolvConfPath": "/var/lib/docker/containers/a7aaf0228fc912d06a9b4168b75849192e5a66e539e2b12f5aac50b85ead1b54/resolv.conf",
+    "HostnamePath": "/var/lib/docker/containers/a7aaf0228fc912d06a9b4168b75849192e5a66e539e2b12f5aac50b85ead1b54/hostname",
+    "HostsPath": "/var/lib/docker/containers/a7aaf0228fc912d06a9b4168b75849192e5a66e539e2b12f5aac50b85ead1b54/hosts",
+    "LogPath": "",
+    "Name": "/lyacore-phase1",
+    "RestartCount": 0,
+    "Driver": "overlay2",
+    "Platform": "linux",
+    "MountLabel": "",
+    "ProcessLabel": "",
+    "AppArmorProfile": "docker-default",
+    "ExecIDs": null,
+    "HostConfig": {
+      "Binds": null,
+      "ContainerIDFile": "",
+      "LogConfig": {
+        "Type": "none",
+        "Config": {}
+      },
+      "NetworkMode": "none",
+      "PortBindings": {},
+      "RestartPolicy": {
+        "Name": "no",
+        "MaximumRetryCount": 0
+      },
+      "AutoRemove": false,
+      "VolumeDriver": "",
+      "VolumesFrom": null,
+      "ConsoleSize": [
+        0,
+        0
+      ],
+      "CapAdd": null,
+      "CapDrop": [
+        "ALL"
+      ],
+      "CgroupnsMode": "private",
+      "Dns": [],
+      "DnsOptions": [],
+      "DnsSearch": [],
+      "ExtraHosts": null,
+      "GroupAdd": null,
+      "IpcMode": "private",
+      "Cgroup": "",
+      "Links": null,
+      "OomScoreAdj": 0,
+      "PidMode": "",
+      "Privileged": false,
+      "PublishAllPorts": false,
+      "ReadonlyRootfs": true,
+      "SecurityOpt": [
+        "no-new-privileges"
+      ],
+      "Tmpfs": {
+        "/tmp": "rw,noexec,nosuid,nodev,size=64m"
+      },
+      "UTSMode": "",
+      "UsernsMode": "",
+      "ShmSize": 67108864,
+      "Runtime": "runc",
+      "Isolation": "",
+      "CpuShares": 0,
+      "Memory": 8589934592,
+      "NanoCpus": 6000000000,
+      "CgroupParent": "",
+      "BlkioWeight": 0,
+      "BlkioWeightDevice": [],
+      "BlkioDeviceReadBps": [],
+      "BlkioDeviceWriteBps": [],
+      "BlkioDeviceReadIOps": [],
+      "BlkioDeviceWriteIOps": [],
+      "CpuPeriod": 0,
+      "CpuQuota": 0,
+      "CpuRealtimePeriod": 0,
+      "CpuRealtimeRuntime": 0,
+      "CpusetCpus": "",
+      "CpusetMems": "",
+      "Devices": [],
+      "DeviceCgroupRules": null,
+      "DeviceRequests": null,
+      "MemoryReservation": 0,
+      "MemorySwap": 8589934592,
+      "MemorySwappiness": null,
+      "OomKillDisable": null,
+      "PidsLimit": 64,
+      "Ulimits": [],
+      "CpuCount": 0,
+      "CpuPercent": 0,
+      "IOMaximumIOps": 0,
+      "IOMaximumBandwidth": 0,
+      "Mounts": [
+        {
+          "Type": "bind",
+          "Source": "/mnt/data/Data/LYACore/models/SmolLM2-135M-93efa2f",
+          "Target": "/model",
+          "ReadOnly": true
+        },
+        {
+          "Type": "bind",
+          "Source": "/mnt/data/code/project/StrawCoding/LinYuAn/.worktrees/runner-20261229/sandbox",
+          "Target": "/code",
+          "ReadOnly": true
+        }
+      ],
+      "MaskedPaths": [
+        "/proc/asound",
+        "/proc/acpi",
+        "/proc/interrupts",
+        "/proc/kcore",
+        "/proc/keys",
+        "/proc/latency_stats",
+        "/proc/timer_list",
+        "/proc/timer_stats",
+        "/proc/sched_debug",
+        "/proc/scsi",
+        "/sys/firmware",
+        "/sys/devices/virtual/powercap"
+      ],
+      "ReadonlyPaths": [
+        "/proc/bus",
+        "/proc/fs",
+        "/proc/irq",
+        "/proc/sys",
+        "/proc/sysrq-trigger"
+      ]
+    },
+    "GraphDriver": {
+      "Data": {
+        "ID": "a7aaf0228fc912d06a9b4168b75849192e5a66e539e2b12f5aac50b85ead1b54",
+        "LowerDir": "/var/lib/docker/overlay2/bcdd52c5c00591021b7b55b88d538d6d59dc1715b06ab44e31ab9090ed9351d8-init/diff:/var/lib/docker/overlay2/jraktvm3aw6i8uopxl29p4rbx/diff:/var/lib/docker/overlay2/847bd511a2c7c233e01638c43a1cbcda6fc4efb88d167fd2f4ca641b34cffe22/diff:/var/lib/docker/overlay2/97068fac57e096922f09e4b8a931a7437fa0828bb5f8156ab717a7799c8589aa/diff:/var/lib/docker/overlay2/ff238caccc72222386e0a178086afa72fa70895c8fa5408106803d9e3a87914c/diff:/var/lib/docker/overlay2/aa67d25f8809dd52df3915f16242426dc208796cf2935870ff88a6ad98503b2a/diff",
+        "MergedDir": "/var/lib/docker/overlay2/bcdd52c5c00591021b7b55b88d538d6d59dc1715b06ab44e31ab9090ed9351d8/merged",
+        "UpperDir": "/var/lib/docker/overlay2/bcdd52c5c00591021b7b55b88d538d6d59dc1715b06ab44e31ab9090ed9351d8/diff",
+        "WorkDir": "/var/lib/docker/overlay2/bcdd52c5c00591021b7b55b88d538d6d59dc1715b06ab44e31ab9090ed9351d8/work"
+      },
+      "Name": "overlay2"
+    },
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "/mnt/data/Data/LYACore/models/SmolLM2-135M-93efa2f",
+        "Destination": "/model",
+        "Mode": "",
+        "RW": false,
+        "Propagation": "rprivate"
+      },
+      {
+        "Type": "bind",
+        "Source": "/mnt/data/code/project/StrawCoding/LinYuAn/.worktrees/runner-20261229/sandbox",
+        "Destination": "/code",
+        "Mode": "",
+        "RW": false,
+        "Propagation": "rprivate"
+      }
+    ],
+    "Config": {
+      "Hostname": "a7aaf0228fc9",
+      "Domainname": "",
+      "User": "65534:65534",
+      "AttachStdin": false,
+      "AttachStdout": true,
+      "AttachStderr": true,
+      "Tty": false,
+      "OpenStdin": false,
+      "StdinOnce": false,
+      "Env": [
+        "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "LANG=C.UTF-8",
+        "GPG_KEY=A035C8C19219BA821ECEA86B64E628F8D684696D",
+        "PYTHON_VERSION=3.11.18",
+        "PYTHON_SHA256=9120e0a653868f6e3698d36cdd99e5a58903ec9469e448f21d98f7b16d8fa290",
+        "HF_HUB_OFFLINE=1",
+        "TRANSFORMERS_OFFLINE=1",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "OMP_NUM_THREADS=1",
+        "HOME=/tmp"
+      ],
+      "Cmd": [
+        "-s",
+        "KILL",
+        "5415.0",
+        "python",
+        "/code/slm_phase1.py"
+      ],
+      "Image": "sha256:d4bf079659822feced08d48c5208d260ac5323faa276dd0b856dd6b53a0aca71",
+      "Volumes": null,
+      "WorkingDir": "",
+      "Entrypoint": [
+        "timeout"
+      ],
+      "OnBuild": null,
+      "Labels": {}
+    },
+    "NetworkSettings": {
+      "Bridge": "",
+      "SandboxID": "",
+      "SandboxKey": "",
+      "Ports": {},
+      "HairpinMode": false,
+      "LinkLocalIPv6Address": "",
+      "LinkLocalIPv6PrefixLen": 0,
+      "SecondaryIPAddresses": null,
+      "SecondaryIPv6Addresses": null,
+      "EndpointID": "",
+      "Gateway": "",
+      "GlobalIPv6Address": "",
+      "GlobalIPv6PrefixLen": 0,
+      "IPAddress": "",
+      "IPPrefixLen": 0,
+      "IPv6Gateway": "",
+      "MacAddress": "",
+      "Networks": {
+        "none": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "MacAddress": "",
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "5d9daf2082422f44cd669eb734426f821ef64485516a9c5ac845e3a6c84b168e",
+          "EndpointID": "",
+          "Gateway": "",
+          "IPAddress": "",
+          "IPPrefixLen": 0,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    }
+  }
+}

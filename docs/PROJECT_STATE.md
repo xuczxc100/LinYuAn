@@ -96,3 +96,7 @@ Added by task `t_969d0d2f` to correct stale snapshot items above without rewriti
 - Branches `wt/*` and refs `refs/hermes/archive/*` named below exist only in the local repository on this host.
 - Unmerged branches: `wt/t_c96b6bbf` (do not merge wholesale: would overwrite the source hashed by the v3 confirmation); `wt/lyacore-readonly-guard` (last review FAIL, bypassable; not merged).
 - Preserve ref `refs/hermes/archive/t_out_cap_20261205` (bounded `/out` work, review NOT PASS, awaiting owner acceptance).
+
+## 2026-12-29 SLM Phase 0/1 and sandbox runner
+
+`scripts/isolated_run.py` (offline, read-only, capped container; not M6 acceptance) with negative tests in `tests/test_isolated_runner.py`, skipped where the image is absent, so CI success is not isolation evidence. SLM Phase 0 load path measured. Phase 1 ran once: see `docs/experiments/slm_phase1_20261229/README.md`. Statements above that no SLM model was downloaded or run are historical.
