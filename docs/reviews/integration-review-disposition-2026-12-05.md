@@ -38,7 +38,7 @@ Verified facts (SHA-256, first 12 hex digits):
 
 Consequences:
 - The v2 result (`m3_task_family_2200_2219_v2.json`) cannot be regenerated from any commit or worktree in this repository: the source it records (`9ce97d…`) does not exist in recoverable form. The runner also hardcodes `REPO = …/.worktrees/t_c96b6bbf`, whose `plasticity.py` is `ecfd5d…`, so re-running it would not reproduce the recorded source hash either.
-- The v1 confirmation and weight replay cite a `feedback_transfer.py` and runner that also do not match any recoverable commit. Only the `plasticity.py` link (`353c6fc`) is reproducible.
+- The v1 confirmation cites a `feedback_transfer.py` and runner that do not match any recoverable commit; only its `plasticity.py` link (`353c6fc`) is reproducible. (Corrected 2026-12-29: the weight replay's own `feedback_transfer.py` is recoverable; see section 6.)
 - The v1 JSON's artifact-level hash checks from `t_ebb85cd6` (`7d6a841a…` and `136b3176…`) confirm the stored files are unchanged; they do not establish that the source that produced them is recoverable.
 
 Disposition: **not fixed; gate remains open.** Reasons:
@@ -49,7 +49,7 @@ Disposition: **not fixed; gate remains open.** Reasons:
 
 Partial remediation applied in this task (documentation only, no frozen result, hash, or runner edited):
 - `docs/EXPERIMENTS.md` gained a provenance appendix (section "Integration review provenance addendum (2026-12-05)") listing the reproduction command for each reproducible hash and the unrecoverable hashes above.
-- The launch command in the v2 provenance paragraph now points to the repository copy `scripts/run_m3_v2_motivation_confirm.py` (SHA-256 `5c667297…`, verified identical). The original sentence is kept, with a correction note, because the scratch path it cited no longer exists (this also closes L-3).
+- The launch command in the v2 provenance paragraph was annotated to point to the repository copy (superseded 2026-12-29: the frozen paragraph was restored and the note moved to the addendum) `scripts/run_m3_v2_motivation_confirm.py` (SHA-256 `5c667297…`, verified identical). The original sentence is kept, with a correction note, because the scratch path it cited no longer exists (this also closes L-3).
 
 ### M-a (medium) — M3-R2 task ID conflict
 
@@ -77,7 +77,7 @@ Disposition: **fixed** (see H1 partial remediation).
 
 ### L-4 (low) — untracked `tests/test_m3_reference.py` referenced in PROJECT_STATE
 
-Disposition: **clarified.** The shared-checkout file is an untracked draft outside the integrated scope; a different, 84-line version is tracked on branch `wt/t_c96b6bbf`. The addendum in `docs/PROJECT_STATE.md` says so. No file was created or copied from the shared checkout.
+Disposition: **clarified.** The shared-checkout file is an untracked draft outside the integrated scope; a different, 84-line version is tracked on branch `wt/t_c96b6bbf`. The addendum in `docs/PROJECT_STATE.md` notes that the file is outside the integrated scope (the 84-line branch version is recorded here only). No file was created or copied from the shared checkout.
 
 ### L-5 (low) — ~17 MB of JSON result files in the repo; v3 runner default output outside repo
 
