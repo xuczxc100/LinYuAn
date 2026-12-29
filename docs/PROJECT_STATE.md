@@ -93,5 +93,6 @@ Added by task `t_969d0d2f` to correct stale snapshot items above without rewriti
 - Hermes agents and the `lyacore` Kanban board were stopped on 2026-12-08/10 and archived at `/mnt/data/封存/agents-shutdown-20261210/`. References above to the "live board" are historical. Supervision is now a Claude Code session; the repository and worktrees are the state source.
 - M3 confirmatory v3 **ran and failed** (see `docs/EXPERIMENTS.md`). This supersedes "gates remain open" wording: the gates were evaluated on that protocol and not met.
 - `docs/protocols/m3_confirmatory_v3.md` states M4–M6 implementation is gated on M3 acceptance. New M4–M6 work therefore waits for an owner decision. Isolation infrastructure required by the Exploratory policy is not M6 acceptance.
+- Branches `wt/*` and refs `refs/hermes/archive/*` named below exist only in the local repository on this host.
 - Unmerged branches: `wt/t_c96b6bbf` (do not merge wholesale: would overwrite the source hashed by the v3 confirmation); `wt/lyacore-readonly-guard` (last review FAIL, bypassable; not merged).
 - Preserve ref `refs/hermes/archive/t_out_cap_20261205` (bounded `/out` work, review NOT PASS, awaiting owner acceptance).

@@ -17,4 +17,4 @@ Snapshot date: 2026-12-03. This is a concise index; `docs/EXPERIMENTS.md`, froze
 - The current M3-R2 full test suite failed because PyTorch was unavailable in that environment (139 tests, 62 skipped, 3 import errors); focused and R1 reference tests passed as recorded in task `t_5968cbc6`.
 - Integration/final acceptance remains incomplete. Refresh live Kanban/worktree state before relying on dated statuses.
 
-- (2026-12-29) M3 confirmatory v3 failed its affect, motivation, personality, profile-blind and factorial gates (`docs/EXPERIMENTS.md`). Several raw artifacts of that run and later pilots exist only on this host, outside Git.
+- (2026-12-29) M3 confirmatory v3 failed its affect, motivation, personality, profile-blind, dynamic personality weighting and factorial gates (`docs/EXPERIMENTS.md`). Several raw artifacts of that run and later pilots exist only on this host, outside Git.
