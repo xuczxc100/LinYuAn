@@ -324,3 +324,48 @@ All run artifacts should record code revision/dirty state, task generator, confi
 - Rolnick, D. et al. (2019). Experience replay for continual learning. NeurIPS. https://arxiv.org/abs/1811.11682
 - PyTorch previous versions and CUDA wheel matrix: https://pytorch.org/get-started/previous-versions/
 - NVIDIA CUDA GPU compute-capability table: https://developer.nvidia.com/cuda-gpus
+
+## Integration review provenance addendum (2026-12-05)
+
+Added by task `t_969d0d2f` after independent review `t_952c941a`. This addendum records verification only; it does not alter any frozen result, recorded hash, protocol, gate, threshold, or statistical method. Full disposition: `docs/reviews/integration-review-disposition-2026-12-05.md`.
+
+Reproduction status of recorded source hashes (SHA-256; `git show <commit>:<path> | sha256sum`):
+
+| Artifact cites | Recorded SHA-256 | Recoverable from | Status |
+|---|---|---|---|
+| `src/lyacore/neural/plasticity.py` (v1 confirm, v1 replay) | `2d331575e743277fdb170246c769a33ce0dd59d36ef23ecc36c830b6221e5034` | commit `353c6fc` | Reproducible |
+| `src/lyacore/neural/plasticity.py` (v2 motivation, `m3_task_family_2200_2219_v2.json`) | `9ce97d417034bef1d55051c0c04467e41319a080f9f3e77ca147a0b54712cddb` | none (not in any commit, worktree file, or dangling blob checked) | **Not reproducible** |
+| `src/lyacore/neural/feedback_transfer.py` (v1 confirmation only) | `58a923c0517b954145dde405aca27b7e54bf01ec5d0c1c6d9b593f2269086b37` | none (`353c6fc` = `9cd9e9dee19f72ad…`; `a6f85d9`/HEAD = `4a3dd824…`) | **Not reproducible** |
+| `scripts/run_m3_feedback_transfer_confirm.py` (v1 confirmation only) | `a9487d9d779fc4830034cea9562abab9f05f6c5da12a4fc8a36faba4ee1b14cd` | none (`353c6fc` and HEAD = `7f88dd4944d0cf4d…`) | **Not reproducible** |
+| `scripts/run_m3_v2_motivation_confirm.py` | `5c6672977bd8b2468747cfcb076f792e745f2a9271d43f949bf669f0479e0254` | HEAD and `353c6fc` | Reproducible |
+| `src/lyacore/neural/feedback_transfer.py` (v1 weight replay's own source) | `9cd9e9dee19f72adfd83499eb2cd2891517e4e55de1287b53b11f21f23c45a27` | commit `353c6fc` | Reproducible |
+| `scripts/replay_m3_feedback_transfer_weights.py` (v1 weight replay driver) | `21fbd79b67163470508257409993965014195f957bc2b216830aa431be554325` | none found (committed versions hash `2a06ca71…`) | **Not reproducible** |
+
+Launch-path note: the scratch path in the v2 launch paragraph above no longer exists; the repository copy `scripts/run_m3_v2_motivation_confirm.py` has the same recorded SHA-256. That runner hardcodes `REPO` to `.worktrees/t_c96b6bbf`, whose `plasticity.py` (`ecfd5d…`) is not the recorded `9ce97d…`. The frozen paragraph is left unedited.
+
+Consequences: the v2 motivation result cannot be regenerated from this repository, and the v1 feedback-transfer confirmation and replay cannot be fully traced to a committed source. The results are preserved as recorded. Neither result may be cited as reproducible evidence until an owner decision is recorded (accept as non-regenerable historical evidence, or authorize a separately scoped archival task). M3 remains unverified.
+
+Other re-verification on `0cfa358` (worktree `t_969d0d2f`, 2026-12-05): unit suite `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests` → Ran 123 tests, OK, exit 0 (Python 3.14.4, torch 2.14.1+cpu, CPU only; `torch.cuda.is_available()` = False). README commands 1 and 3 exit 0; command 3 reports 28/128 = 0.21875 accuracy, consistent with the value above. That task triggered no new remote CI; `0cfa358` already had a successful GitHub Actions run (`47055985880`, 2026-12-03).
+
+## M3 confirmatory v3 outcome (run 2026-11-29, recorded here 2026-12-29)
+
+The protocol file `docs/protocols/m3_confirmatory_v3.md` is frozen and still reads "No confirmatory run has started"; it is not edited. The run did happen and **M3 was not accepted**.
+
+- Source revision `a11bfa69a41e961c5ce2b7243dbc48898a3d70ef`; protocol SHA-256 `d88937ca451dbd4ff3b87de2240a5c64d4bc03787f0369db0106d061caaa1a10`.
+- Artifacts (outside Git, this host): `/mnt/data/Data/LYACore/experiments/m3_confirmatory_v3/`; `m3_acceptance.json` SHA-256 `01a4d635bad56bf81cd9d1b8302ce5458ddcb80b1bbc0014b2f2ea89237a3853`; cohort summaries A `1d1792fe…`, B `c0c1755a…`. Report: `/mnt/data/Data/LYACore/reports/m3-confirmatory-v3-results.md`.
+- Passed: A full accuracy 0.6297 (chance 0.125); feedback contribution +0.159 (16/20); online plasticity +0.515 (20/20); B above chance; same-query/different-history probe.
+- **Failed:** affect-off −0.0004 (0/20 positive), motivation-off 0.0000 (1/20), personality-off −0.0020 (0/20), profile-blind benefit, dynamic personality weighting, factorial interactions.
+- Known defects: `A.summary_consistent=false` is a verifier operator-precedence bug (fixed in `c6d090a`, verdict unchanged); the formal runtime `pip freeze` failed.
+
+### Earlier failed confirmation not merged into `main`
+
+Seeds 3800–3819 confirmation failed (branch `wt/t_c96b6bbf`, head `d4bc645`: `docs/research/m3-confirmation-v3.md`, `docs/research/m3-followup-diagnosis-exploratory.md`). Later 3920–3982 cohorts and two architecture pilot cycles are exploratory only and did not identify module benefit.
+
+### M3-R2 benchmark families (evidence in worktrees, not in Git)
+
+- Finite-history validity: all three correction cycles used. Cycle 3 machine flags A–G were true, but independent review returned **FAIL** (E changed utility weights instead of withholding feedback; F and G under-audited; `.worktrees/t_1d3028e8/docs/reviews/`). Benchmark validity is **not established**; no fourth cycle.
+- Delayed-feedback micro-environment: separate family, `.worktrees/t_9f0a34eb/`.
+
+### 2026-12-02 exploratory pilots (worktrees only, uncommitted)
+
+`t_f6110874` (affect: full 0.375/0.492 vs representation-zeroed 0.559/0.504, negative/mixed), `t_10651c9e` (personality: distribution changed, utility benefit not established), `t_559302a9` (motivation), `t_a651d2be` (logic), `t_c59d42c4` (cross-module transfer), `t_db880a3e` (plasticity). The last four were not re-read for this entry; no capability claim rests on any of the six.

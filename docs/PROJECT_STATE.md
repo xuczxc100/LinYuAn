@@ -78,3 +78,20 @@ Historical task comments include constraints about not touching other workers' w
 ## Status vocabulary
 
 Use `Implemented`, `Tested`, `Exploratory`, `Confirmed`, `Verified`, `Blocked`, and `Not Implemented` as defined in `docs/RESEARCH_CHARTER.md`. Report exact artifacts, commands, outcomes, and limitations. Update this snapshot only after re-reading live sources; preserve prior reports and raw evidence.
+
+## 2026-12-05 integration review addendum
+
+Added by task `t_969d0d2f` to correct stale snapshot items above without rewriting the dated 2026-12-03 record. Live state must still be re-read from the board and Git before any decision.
+
+- Repository: integration head `main` `0cfa358` (the 2026-12-03 `origin/main` snapshot `199416a` above is superseded). Shared checkout note: the untracked `tests/test_m3_reference.py` mentioned above is not part of this repository's integrated scope and was not copied or edited.
+- M3-R2 task IDs (both verified on the live board): `t_5968cbc6` is the parent (Done, fail-closed stop; gates (a)–(e) failed, gate (f) local check only). `t_4ddeca45` is its follow-up (blocked; v2 benchmark Gate A failed, fail-closed, no training). These are two tasks, not a conflict.
+- Whole-project integration: `t_ebb85cd6` produced a preliminary local acceptance at `0cfa358` (unit tests and README reproduction; that task triggered no new remote CI, existing run `47055985880` on `0cfa358` succeeded). The independent review `t_952c941a` found a frozen-artifact provenance gap (H1). Per `docs/reviews/integration-review-disposition-2026-12-05.md`, the acceptance gate is NOT passed. Delivery is stopped pending an owner decision.
+- M3 remains unverified; no Core/neural training was run in this task. No commit or push was made by this task.
+
+## 2026-12-29 supervision handoff and reconciliation
+
+- Hermes agents and the `lyacore` Kanban board were stopped on 2026-12-08/10 and archived at `/mnt/data/封存/agents-shutdown-20261210/`. References above to the "live board" are historical. Supervision is now a Claude Code session; the repository and worktrees are the state source.
+- M3 confirmatory v3 **ran and failed** (see `docs/EXPERIMENTS.md`). This supersedes "gates remain open" wording: the gates were evaluated on that protocol and not met.
+- `docs/protocols/m3_confirmatory_v3.md` states M4–M6 implementation is gated on M3 acceptance. New M4–M6 work therefore waits for an owner decision. Isolation infrastructure required by the Exploratory policy is not M6 acceptance.
+- Unmerged branches: `wt/t_c96b6bbf` (do not merge wholesale: would overwrite the source hashed by the v3 confirmation); `wt/lyacore-readonly-guard` (last review FAIL, bypassable; not merged).
+- Preserve ref `refs/hermes/archive/t_out_cap_20261205` (bounded `/out` work, review NOT PASS, awaiting owner acceptance).
