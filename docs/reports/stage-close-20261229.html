@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LYACore 階段結案報告 2026-12-29</title>
+<style>
+body{margin:0;background:#111418;color:#e6e8eb;font:16px/1.75 system-ui,"Noto Sans TC",sans-serif}
+main{max-width:880px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:36px 0 10px;border-bottom:1px solid #2c323a;padding-bottom:6px}
+.sub{color:#9aa3ad}.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14.5px}th,td{border:1px solid #2c323a;padding:7px 10px;text-align:left;vertical-align:top}
+th{background:#1a1f25}td.s0{color:#7fd19b}td.s1{color:#ff9d8f}td.s2{color:#e8c36a}td.s3{color:#9aa3ad}
+code{background:#1a1f25;padding:1px 5px;border-radius:3px;font-size:13px;overflow-wrap:anywhere}
+</style><main>
+<h1>LYACore 階段結案報告</h1>
+<p class="sub">2026-12-29。這是階段結案，不是專案完成：研究章程第 15 節的完成標準尚未達成。</p>
+<h2>結論</h2>
+<ul>
+<li>M3 正式確認先前已執行並失敗：情感、動機、人格三項模組效益都沒有通過。本輪把這個結果補登進版本庫。</li>
+<li>事件層級可塑性在窄合成任務上有效，是目前最扎實的正結果。</li>
+<li>SLM 路線的載入可行；預訓練表徵優於隨機權重，但沒有任何一組學會查最新值。</li>
+<li>本輪沒有任何驗收門檻被修改，也沒有任何一列因此升級為 Verified。</li>
+</ul>
+<h2>驗收矩陣分類</h2>
+<p>限定範圍內成立 4 列，做完未通過 8 列，外部阻塞或待裁決 7 列，本輪未做 2 列。</p>
+<div class="wrap"><table><tr><th>項目</th><th>分類</th><th>說明</th></tr><tr><td>M0 確定性參考 Core</td><td class="s0">限定範圍內成立</td><td>方程式層級實作與測試。</td></tr><tr><td>M1 延遲關聯測試框架</td><td class="s0">限定範圍內成立</td><td>合成資料產生器與簡單基準。</td></tr><tr><td>M2 可訓練遞迴基準</td><td class="s0">限定範圍內成立</td><td>僅窄任務、5 個 CPU seed；GPU 未驗證。</td></tr><tr><td>M3 原定整體驗收（v3）</td><td class="s1">做完，未通過</td><td>40 個 seed，accepted=false。</td></tr><tr><td>事件層級可塑性（M3 子宣稱）</td><td class="s0">限定範圍內成立</td><td>窄合成任務有效；不等於 M3 通過。</td></tr><tr><td>情感運算代理</td><td class="s1">做完，未通過</td><td>v3 模組效益 -0.0004，0/20。</td></tr><tr><td>動機運算代理</td><td class="s1">做完，未通過</td><td>v3 效益 0.0000，1/20。較早的同任務族正結果無法由版本庫重現。</td></tr><tr><td>人格表徵</td><td class="s1">做完，未通過</td><td>v3 效益 -0.0020，0/20。</td></tr><tr><td>跨模組決策整合</td><td class="s1">做完，未通過</td><td>v3 因子交互作用未通過。</td></tr><tr><td>M3-R2 多目標 benchmark</td><td class="s1">做完，未通過</td><td>有效性未成立；finite-history 三輪已用完。</td></tr><tr><td>M4 持續學習</td><td class="s2">外部阻塞或待裁決</td><td>已有合成任務原型；延伸工作受 M3 閘門限制。</td></tr><tr><td>M5 身分與工具授權</td><td class="s2">外部阻塞或待裁決</td><td>僅本機契約原型。</td></tr><tr><td>M6 有界執行環境</td><td class="s2">外部阻塞或待裁決</td><td>本輪新增 Exploratory 用的隔離 runner，不算 M6 驗收。</td></tr><tr><td>原始事件與認知記憶治理</td><td class="s2">外部阻塞或待裁決</td><td>屬 M4 後工作。</td></tr><tr><td>自我／世界模型與獨立推理</td><td class="s3">本輪未做</td><td>沒有可操作且有 oracle 的任務。</td></tr><tr><td>SLM 認知 Core 路線</td><td class="s1">做完，未通過</td><td>表徵優於隨機權重成立；查最新值不支持；可學性未證明。尚無 SLM Core。</td></tr><tr><td>自主動機與長駐 Core</td><td class="s2">外部阻塞或待裁決</td><td>goal-switching 的 /out 偏差待裁決；沒有有效的 learned policy。</td></tr><tr><td>結構可塑性</td><td class="s3">本輪未做</td><td>維持延後。</td></tr><tr><td>可替換 LLM Gateway</td><td class="s2">外部阻塞或待裁決</td><td>屬 M4–M6 範圍。</td></tr><tr><td>M3–M6 整合與驗收</td><td class="s2">外部阻塞或待裁決</td><td>需 owner 授權與 M3 通過。</td></tr><tr><td>最終研究目標</td><td class="s1">做完，未通過</td><td>未達成。</td></tr></table></div>
+<h2>本輪實驗（均為 Exploratory）</h2>
+<div class="wrap"><table><tr><th>實驗</th><th>結果</th></tr>
+<tr><td>SLM Phase 0：SmolLM2-135M 離線載入</td><td>只載入 backbone，沒有 lm_head；跨兩次執行雜湊相同；單執行緒約每秒 160 至 200 token，峰值記憶體約 1.1 GB。</td></tr>
+<tr><td>SLM Phase 1：預訓練 vs 隨機權重，8 seeds</td><td>準確率差 +0.130，95% CI [+0.116, +0.145]，8/8 為正。三個啟發式對照全部未勝過。</td></tr>
+<tr><td>可學性對照：GRU，3 seeds</td><td>65,536 筆時測試準確率 0.888、0.858、0.779，未達 0.90。判定為「未證明可學」，不是「學不會」。</td></tr>
+</table></div>
+<h2>本輪工程產出</h2>
+<ul>
+<li><code>scripts/isolated_run.py</code>：斷網、唯讀、有資源與輸出上限的容器 runner，附拒絕測試。沒有 Docker 映像的環境（含 CI）會略過這些測試，CI 通過不代表隔離已驗證。</li>
+<li><code>src/lyacore/benchmarks/delayed_feedback_micro/</code>：單一目標的精確參考研究，從未提交的 worktree 收進版本庫。</li>
+<li>文件更正：溯源雜湊、CI 紀錄、v3 失敗結果、監督交接。</li>
+</ul>
+<h2>限制</h2>
+<ul>
+<li>只有 CPU；GTX 1070 Ti 沒有任何實測。</li>
+<li>部分較早的 M3 結果所用原始碼已無法還原，暫列為不可重現的歷史資料。</li>
+<li>v3 原始紀錄與多份早期探索證據只存在本機，不在版本庫。</li>
+<li>合成任務結果不能推論到情感、人格、意識或通用認知。</li>
+</ul>
+<h2>需要專案擁有者決定</h2>
+<ol>
+<li>M3 未通過時，M4 至 M6 的工程強化要不要做（不算驗收）。凍結 protocol 規定 M4 至 M6 以 M3 通過為前提。</li>
+<li>goal-switching 實驗是否接受用固定大小的記憶體磁碟限制輸出目錄。</li>
+<li>無法重現的歷史結果：接受為歷史資料，或另開封存任務。</li>
+<li>是否授權一份全新的 M3 或 M3-R2 protocol（新 seeds、原門檻不變）。</li>
+</ol>
+</main></html>

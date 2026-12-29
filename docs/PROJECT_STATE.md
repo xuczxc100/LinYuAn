@@ -100,3 +100,10 @@ Added by task `t_969d0d2f` to correct stale snapshot items above without rewriti
 ## 2026-12-29 SLM Phase 0/1 and sandbox runner
 
 `scripts/isolated_run.py` (offline, read-only, capped container; not M6 acceptance) with negative tests in `tests/test_isolated_runner.py`, skipped where the image is absent, so CI success is not isolation evidence. SLM Phase 0 load path measured. Phase 1 ran once: see `docs/experiments/slm_phase1_20261229/README.md`. Statements above that no SLM model was downloaded or run are historical.
+
+## 2026-12-29 stage close
+
+- Learnability control: not shown learnable (GRU 0.779–0.888 test at 65,536 examples, threshold 0.90); line stopped. `docs/experiments/slm_learnability_20261229/`.
+- Delayed-feedback exact micro-environment copied into `main` with its tests (single-objective reveal/hide reference study; does not establish M3-R2 validity). No multi-objective redesign was attempted: the finite-history family used its three cycles.
+- Stage report (Traditional Chinese): `docs/reports/stage-close-20261229.html`. The project is **not** complete under Charter §15.
+- Open owner decisions: (1) M4–M6 engineering while M3 is failed; (2) bounded tmpfs `/out` for goal-switching; (3) H1 disposition; (4) whether to authorise a new M3/M3-R2 protocol.
