@@ -10,29 +10,23 @@ import torch
 import transformers
 from torch import nn
 
+from slm_data import SEEDS, TEST, TRAIN, episodes, heuristics, shuffled_text, text
+
 MODEL = pathlib.Path("/model")
-SEEDS, TRAIN, TEST = range(5100, 5108), 1024, 512
 EPOCHS, BATCH, LR = 30, 64, 1e-3
-
-
-def episodes(seed):
-    rng, seen, out = random.Random(seed), set(), []
-    while len(out) < TRAIN + TEST:
-        keys = rng.sample("ABCDEFGH", 4)
-        writes = [(k, rng.randrange(8)) for k in keys]
-        writes += [(rng.choice(keys), rng.randrange(8)) for _ in range(4)]
-        query = rng.choice(keys)
-        text = "".join(f"{k}={v};" for k, v in writes) + f"{query}?"
-        if text not in seen:
-            seen.add(text)
-            out.append((text, dict(writes)[query]))
-    return out
 
 
 @torch.inference_mode()
 def features(model, ids):
-    return torch.cat([model(ids[i:i + BATCH], use_cache=False).last_hidden_state[:, -1]
-                      for i in range(0, len(ids), BATCH)]).clone()
+    out = torch.cat([model(ids[i:i + BATCH], use_cache=False).last_hidden_state[:, -1]
+                     for i in range(0, len(ids), BATCH)]).clone()
+    return finite(out, "features")
+
+
+def finite(tensor, what):
+    if not torch.isfinite(tensor).all():
+        raise FloatingPointError(f"non-finite {what}")
+    return tensor
 
 
 class Gru(nn.Module):
@@ -52,10 +46,10 @@ def fit(network, x, y, seed):
     for _ in range(EPOCHS):
         for batch in torch.randperm(TRAIN, generator=order).split(BATCH):
             optimizer.zero_grad()
-            nn.functional.cross_entropy(network(x[batch]), y[batch]).backward()
+            finite(nn.functional.cross_entropy(network(x[batch]), y[batch]), "loss").backward()
             optimizer.step()
     with torch.no_grad():
-        logits = network(x[TRAIN:])
+        logits = finite(network(x[TRAIN:]), "logits")
     return {"accuracy": (logits.argmax(1) == y[TRAIN:]).float().mean().item(),
             "nll": nn.functional.cross_entropy(logits, y[TRAIN:]).item(),
             "parameters": sum(p.numel() for p in network.parameters())}
@@ -87,44 +81,53 @@ def main():
     data = {}
     for seed in SEEDS:
         rows = episodes(seed)
-        encoded = [tokenizer.encode(text) for text, _ in rows]
-        assert len({len(e) for e in encoded}) == 1, "unequal token lengths"
-        assert len({tuple(e) for e in encoded}) == TRAIN + TEST, "duplicate signature"
-        data[seed] = (torch.tensor(encoded), torch.tensor([t for _, t in rows]))
+        plain = [tokenizer.encode(text(r)) for r in rows]
+        mixed = [tokenizer.encode(shuffled_text(r, seed * 100_000 + i)) for i, r in enumerate(rows)]
+        assert len({len(e) for e in plain + mixed}) == 1, "unequal token lengths"
+        assert len({tuple(e) for e in plain}) == TRAIN + TEST, "duplicate signature"
+        data[seed] = (torch.tensor(plain), torch.tensor(mixed),
+                      torch.tensor([r[2] for r in rows]), heuristics(rows[TRAIN:]))
 
     pretrained = transformers.AutoModel.from_pretrained(
         MODEL, local_files_only=True, use_safetensors=True, dtype=torch.float32).eval()
-    used = sorted({t for ids, _ in data.values() for t in ids.flatten().tolist()})
+    used = sorted({t for entry in data.values() for t in entry[0].flatten().tolist()})
     records = []
-    for seed, (ids, y) in data.items():
+    for seed, (ids, mixed, y, baseline) in data.items():
         torch.manual_seed(seed)
         rand = transformers.AutoModel.from_config(pretrained.config, dtype=torch.float32).eval()
-        permute = torch.Generator().manual_seed(seed)
-        shuffled = torch.stack([row[torch.randperm(len(row), generator=permute)] for row in ids])
         local = torch.searchsorted(torch.tensor(used), ids)
         arms = {
             "pretrained": readout(features(pretrained, ids), y, seed),
             "random": readout(features(rand, ids), y, seed),
-            "shuffled": readout(features(pretrained, shuffled), y, seed),
+            "shuffled": readout(features(pretrained, mixed), y, seed),
             "tokens": readout(nn.functional.one_hot(local, len(used)).float().flatten(1), y, seed),
         }
         torch.manual_seed(seed)
         arms["gru"] = fit(Gru(len(used)), local, y, seed)
-        records.append({"seed": seed, "arms": arms})
-        print(seed, {k: round(v["accuracy"], 4) for k, v in arms.items()}, file=sys.stderr, flush=True)
+        records.append({"seed": seed, "arms": arms, "heuristics": baseline})
+        print(json.dumps(records[-1]), flush=True)  # partial output is descriptive only
+        print(seed, "done", file=sys.stderr, flush=True)
 
-    delta = [r["arms"]["pretrained"]["accuracy"] - r["arms"]["random"]["accuracy"] for r in records]
-    low, high = bootstrap(delta)
-    positive = sum(d > 0 for d in delta)
+    def contrast(other):
+        delta = [r["arms"]["pretrained"]["accuracy"] - other(r) for r in records]
+        low, high = bootstrap(delta)
+        positive = sum(d > 0 for d in delta)
+        return {"deltas": delta, "mean": statistics.fmean(delta), "ci95": [low, high],
+                "positive": positive,
+                "passed": statistics.fmean(delta) > 0 and low > 0 and positive >= 7}
+
+    versus_random = contrast(lambda r: r["arms"]["random"]["accuracy"])
+    versus_heuristics = {name: contrast(lambda r, n=name: r["heuristics"][n])
+                         for name in records[0]["heuristics"]}
     print(json.dumps({
-        "protocol": "slm_phase1_exploratory_v1", "sequence_tokens": data[5100][0].shape[1],
-        "records": records,
-        "primary": {"deltas": delta, "mean": statistics.fmean(delta), "ci95": [low, high],
-                    "positive": positive,
-                    "supported": statistics.fmean(delta) > 0 and low > 0 and positive >= 7},
+        "final": True, "protocol": "slm_phase1_exploratory_v1",
+        "sequence_tokens": data[5100][0].shape[1],
+        "representation_better_than_random": versus_random,
+        "versus_heuristics": versus_heuristics,
+        "supports_latest_write_lookup": versus_random["passed"]
+                                        and all(c["passed"] for c in versus_heuristics.values()),
         "versions": {"torch": torch.__version__, "transformers": transformers.__version__},
-    }, indent=2))
-
+    }))
 
 if __name__ == "__main__":
     main()

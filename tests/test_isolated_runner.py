@@ -1,9 +1,14 @@
 """Negative tests for scripts/isolated_run.py. Skipped (never passed) without the image."""
 import importlib.util
 import pathlib
+import signal
 import subprocess
 import sys
+import threading
+import time
 import unittest
+import uuid
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("isolated_run", ROOT / "scripts" / "isolated_run.py")
@@ -78,6 +83,75 @@ class IsolatedRunnerTests(unittest.TestCase):
             pids=16)
         self.assertEqual(result.status, "failed")
         self.assertIn(b"can't start new thread", result.stderr)
+
+    def exists(self, name):
+        listed = subprocess.run(["docker", "ps", "-aq", "--filter", f"name=^{name}$"],
+                                check=True, capture_output=True, text=True)
+        return bool(listed.stdout.strip())
+
+    def test_lost_client_is_never_ok(self):
+        real = subprocess.Popen
+
+        def popen(argv, **kwargs):
+            process = real(argv, **kwargs)
+            if argv[:2] == ["docker", "start"]:
+                threading.Timer(3, process.kill).start()
+            return process
+
+        name = f"lyacore-test-{uuid.uuid4().hex[:8]}"
+        with mock.patch.object(isolated.subprocess, "Popen", popen):
+            result = isolated.run(["python", "-c", "import time; time.sleep(20)"], name=name)
+        self.assertEqual(result.status, "runner_error")
+        self.assertFalse(self.exists(name))
+
+    def test_sigterm_removes_container(self):
+        name = f"lyacore-test-{uuid.uuid4().hex[:8]}"
+        cli = subprocess.Popen(
+            [sys.executable, str(ROOT / "scripts" / "isolated_run.py"), "--name", name,
+             "--", "python", "-c", "import time; time.sleep(60)"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(200):
+                if self.exists(name):
+                    break
+                time.sleep(0.1)
+            self.assertTrue(self.exists(name))
+            time.sleep(1)
+            cli.send_signal(signal.SIGTERM)
+            cli.wait(timeout=60)
+        finally:
+            cli.kill()
+        self.assertFalse(self.exists(name))
+
+    def test_in_container_watchdog_without_supervisor(self):
+        name = f"lyacore-test-{uuid.uuid4().hex[:8]}"
+        argv = isolated.build_argv(name, isolated.image_id(), ["sleep", "60"], [],
+                                   isolated.Limits(wall_seconds=1))
+        subprocess.run(argv, check=True, capture_output=True)
+        try:
+            subprocess.run(["docker", "start", name], check=True, capture_output=True)
+            waited = subprocess.run(["docker", "wait", name], check=True, capture_output=True,
+                                    text=True, timeout=40)
+            self.assertNotEqual(waited.stdout.strip(), "0")
+        finally:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+    def test_containers_removed_after_success_and_timeout(self):
+        for seconds, wall, status in ((0, 30, "ok"), (60, 2, "timeout")):
+            name = f"lyacore-test-{uuid.uuid4().hex[:8]}"
+            result = isolated.run(["sleep", str(seconds)], name=name,
+                                  limits=isolated.Limits(wall_seconds=wall))
+            self.assertEqual(result.status, status)
+            self.assertFalse(self.exists(name))
+
+    def test_cpu_limit_applied(self):
+        result = isolated.run(["cat", "/sys/fs/cgroup/cpu.max"], limits=isolated.Limits(cpus=2))
+        self.assertEqual(result.stdout.split(), [b"200000", b"100000"])
+
+    def test_dangerous_mounts_refused(self):
+        for source in ("/", "/root", "/var/run/docker.sock"):
+            with self.assertRaises(ValueError):
+                isolated.build_argv("x", "y", ["true"], [(source, "/m")], isolated.Limits())
 
 
 if __name__ == "__main__":
