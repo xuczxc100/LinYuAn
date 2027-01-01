@@ -1,8 +1,11 @@
+import contextlib
 import copy
+import io
 import tempfile
 import unittest
 
 from lya.heart import NEEDS, PHASES, REPLIES, SAID, Heart, look, named, watch
+from lya.__main__ import show_watch
 from lya.life import Lya
 from lya.mind import DAY, HOUR, Mind
 from tests.test_lya import Script, inside, reading
@@ -171,6 +174,21 @@ class InALife(unittest.TestCase):
         self.assertEqual([s["looks"] for s in seen], ["warm", "harsh", "stop"])
         self.assertEqual(seen[-1]["would"], "space")
         self.assertEqual(set(seen[0]["means"]), set(PHASES))
+
+    def test_watching_shows_only_your_own_words(self):
+        with tempfile.TemporaryDirectory() as folder:
+            model = Script()
+            with Lya(folder, model, lambda: 1e9) as lya:
+                for person, text in (("a", "mine"), ("b", "secret")):
+                    model.next.append(NICE)
+                    lya.hear(person, text)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    show_watch(lya, "a")
+                    show_watch(lya, "nobody")
+        self.assertIn("mine", out.getvalue())
+        self.assertNotIn("secret", out.getvalue())
+        self.assertIn("還沒有可以旁觀的對話", out.getvalue())
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@
   python -m lya people              她和每個人的關係
   python -m lya memories            她記得你什麼
   python -m lya why [編號]          某句回覆背後的原因（預設最近一句）
+  python -m lya watch               學來的新核心會怎麼感受和選擇（只是旁觀，不影響她）
   python -m lya reflect             回想最近的對話
   python -m lya teach 編號 安慰      告訴她那次怎樣回應比較好
   python -m lya teach 編號 難過 0.6  告訴她那次某種情緒該有多強
@@ -23,7 +24,8 @@ import sqlite3
 import sys
 
 from .foresight import collect, miss, outcome
-from .language import ClaudeCLI, LanguageError
+from .heart import named as stirred, watch
+from .language import PHASE, ClaudeCLI, LanguageError
 from .learning import LEAST
 from .life import Asleep, Lya, named
 from .mind import SAYS_YES
@@ -43,10 +45,12 @@ TRAIT = {"openness": "開放", "conscientiousness": "盡責", "extraversion": "�
 ACTION = {"answer": "直接回應", "clarify": "先問清楚", "explore": "好奇追問", "share_feeling": "說出感受",
           "comfort": "安慰", "celebrate": "一起高興", "apologize": "道歉", "make_peace": "和解",
           "set_boundary": "劃清界線", "respect_boundary": "尊重界線", "disagree": "不同意", "bring_up": "提起自己想聊的事"}
+STIRRED = {"warmth": "溫暖", "confusion": "困惑", "unease": "不安"}
 ABOUT = {"them": "她對你的看法", "us": "她對你們的看法", "self": "她對自己的理解", "view": "她的喜好和立場",
           "want": "她想做的事"}
 LOVE = {"accept": "答應交往", "not_yet": "還沒準備好交往", "taken": "已經有對象，婉拒",
         "confess": "告白", "end": "分手"}
+WAY = {"answer": "回應", "play": "玩鬧", "comfort": "安慰", "ask": "追問", "refuse": "拒絕", "space": "給空間"}
 KIND = {"said": "你說過", "guess": "推測"}
 
 
@@ -161,6 +165,22 @@ def show_why(lya, number, person):
     print(f"決定：{ACTION[decision['action']]}，流露程度 {decision['expression']:.2f}")
     if decision.get("romance"):
         print(f"戀愛上的決定：{LOVE[decision['romance']]}")
+
+
+def show_watch(lya, person):
+    """What the learnt core would make of the same life, next to what she really did."""
+    mine = {e["id"]: e for e in lya.events(person) if e["kind"] == "message"}
+    seen = [s for s in watch(lya.events()) if s["event"] in mine]
+    if not seen:
+        return print("還沒有可以旁觀的對話。")
+    for s in seen[-20:]:
+        (phase, sure), = sorted(s["means"].items(), key=lambda p: -p[1])[:1]
+        print(f"[{s['event']}] {mine[s['event']]['text'][:40]}")
+        print(f"  覺得你{PHASE[phase]}（{sure:.0%}）　"
+              + ("　".join(f"{FEELING.get(e) or STIRRED[e]} {x:.2f}" for e, x in stirred(s["felt"], s["outlook"]).items()) or "沒什麼起伏")
+              + f"　會{WAY[s['would']]}，當時{WAY[s['did']]}")
+    same = sum(s["would"] == s["did"] for s in seen)
+    print(f"共 {len(seen)} 句，{same} 句選擇相同。這只是旁觀，不影響她現在怎麼回應。")
 
 
 def strength(word):
@@ -323,7 +343,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", nargs="?", default="chat",
                         choices=["chat", "say", "state", "people", "memories", "why", "reflect", "teach", "train", "progress",
-                                 "initiative",                                 "forget"])
+                                 "initiative", "watch", "forget"])
     parser.add_argument("rest", nargs="*")
     parser.add_argument("--as", dest="person", default=getpass.getuser(), help="說話的人")
     parser.add_argument("--model", help="語言模型（預設 LYA_MODEL 或 opus）")
@@ -358,6 +378,8 @@ def run(lya, args):
         show_memories(lya, args.person)
     elif args.command == "why":
         show_why(lya, int(args.rest[0]) if args.rest else None, args.person)
+    elif args.command == "watch":
+        show_watch(lya, args.person)
     elif args.command == "reflect":
         thoughts = lya.reflect(args.person, least=1)
         print("\n".join(t["text"] for t in thoughts or [] if t["text"]) or "沒有新的想法。")
