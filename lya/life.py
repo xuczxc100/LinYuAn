@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from . import foresight, language, learning
+from .heart import Heart, named as feelings_named
 from .mind import ACTIONS, COMMON, CORE, HALF_LIFE, Mind, bigrams
 
 TRAINERS = {"lessons": learning.train, "reactions": foresight.train}
@@ -40,7 +41,11 @@ def _called(person):
 
 
 class Lya:
-    def __init__(self, folder=None, model=None, clock=time.time, writing=True):
+    def __init__(self, folder=None, model=None, clock=time.time, writing=True, core=None):
+        """`core` is what the learnt core does: off (the default), watch (no effect on her) or lead."""
+        self.core = core or os.environ.get("LYA_CORE") or "off"
+        if self.core not in ("off", "watch", "lead"):
+            raise ValueError("LYA_CORE 只能是 off、watch 或 lead")
         folder = Path(folder or home())
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock = None
@@ -97,12 +102,15 @@ class Lya:
         return (row[0] if row else 0) + 1
 
     def relive(self, until=None):
-        mind = Mind()
+        mind = self._new_mind()
         for event in self.events():
             if until is not None and event["id"] > until:
                 break
             mind.live(event)
         return mind
+
+    def _new_mind(self):
+        return Mind(Heart() if self.core != "off" else None, self.core == "lead")
 
     # ---- living ----------------------------------------------------------------
 
@@ -197,7 +205,7 @@ class Lya:
                          "expression": event["decision"]["expression"]},
             "feelings": [{"feeling": e, "strength": round(due[e], 2)} for e in strongest],
             "boundaries": [words for _, words, _ in relation.boundaries],
-            "mood": round(mind.mood, 2),
+            "mood": round(mind.mood, 2), **self._sense(mind, person),
             "relation": {k: round(v, 2) for k, v in relation.values.items()},
             "romance": {"stage": relation.romance.stage, "heart": round(relation.romance.heart, 2),
                         "allowed": not relation.romance.minor, "taken": mind.taken(person),
@@ -211,6 +219,15 @@ class Lya:
             "wants": [m.text for m in wants],
             "bring_up": next((m.text for m in wants if m.id == event["decision"]["want"]), ""),
         }
+
+    @staticmethod
+    def _sense(mind, person):
+        """What the learnt core makes of it, once it leads: what they really mean, and what that stirs."""
+        now = mind.sense.get(person)
+        if not mind.leads or not now:
+            return {}
+        return {"sense": {"them": {language.PHASE[p]: round(x, 2) for p, x in now["means"].items() if x >= .2},
+                          "stirred": feelings_named(now["felt"], now["outlook"])}}
 
     def reflect(self, person, least=6):
         """Think back over what has not been thought about yet."""
@@ -312,7 +329,7 @@ class Lya:
 
     def why(self, number=None):
         """Everything behind one reply: the reading, what it changed and what was weighed."""
-        mind = Mind()
+        mind = self._new_mind()
         found = None
         for event in self.events():
             if event["kind"] != "message" or (number and event["id"] != number):

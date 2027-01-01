@@ -103,8 +103,10 @@ STEP, CROWD = .03, 5
 
 
 def imprint(run):
-    """這段相處裡，每種需求被牽動了多少（比例，總和 1）。"""
-    moved = (run["gaps"][:, 1:] ** 2 - run["gaps"][:, :-1] ** 2).abs().mean((0, 1))
+    """這段相處裡，這個人把每種需求牽動了多少（比例，總和 1）。只隨時間變大或平復的部分不算在他頭上。"""
+    grows = Needs.GROWS * torch.where(run["gap"][:, :-1] == 1, Needs.LONG, 1.0)[..., None]
+    alone = (run["gaps"][:, :-1] + grows).clamp(0, 1)
+    moved = (run["gaps"][:, 1:] ** 2 - alone ** 2).abs().mean((0, 1))
     return moved / moved.sum()
 
 

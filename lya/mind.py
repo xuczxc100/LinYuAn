@@ -12,6 +12,7 @@ import math
 from dataclasses import dataclass, field
 
 from . import network
+from .heart import DID, look
 
 MINUTE, HOUR, DAY = 60.0, 3600.0, 86400.0
 
@@ -250,8 +251,15 @@ FADES = 14 * DAY  # half of what went wrong is let go in this time, so nothing i
 SHAPES = {"lessons": (INPUTS, len(HALF_LIFE) + len(ACTIONS)), "reactions": (FORESEEN, 3)}
 
 
+# How far the learnt core may move a choice, among the actions that fit the moment at all.
+SWAY = .8
+HURTFUL = ("insult", "criticism")
+
+
 class Mind:
-    def __init__(self):
+    def __init__(self, heart=None, leads=False):
+        self.heart, self.leads = heart, bool(heart and leads)  # the learnt core; unless it leads it only watches
+        self.sense = {}  # person -> what it made of their last message
         self.time = None
         self.feelings = []
         self.mood = 0.0
@@ -375,9 +383,13 @@ class Mind:
                   *relation.values.values(), self.mood]
         relation.inputs = inputs
         signal = self.signal(event)
+        if self.heart:
+            self.sense[person] = self.heart.hear(person, look(reading), self.time)
         plain = self._arouse(reading, relation, surprise, signal, self.missing(person))
         for e, x in self._echo(event).items():
             plain[e] = 1 - (1 - plain.get(e, 0.0)) * (1 - x)
+        meant = self.meant(person, reading)
+        plain = {e: x * meant if e in UNPLEASANT else x for e, x in plain.items()}
         felt, relation.nudge = plain, dict.fromkeys(ACTIONS, 0.0)
         if self.weights():
             feelings, actions = network.run(self.weights(), inputs, len(HALF_LIFE))
@@ -398,7 +410,7 @@ class Mind:
         unpleasant = max((felt.get(e, 0) for e in UNPLEASANT), default=0)
         self.mood = clip(self.mood + 0.15 * (pleasant - unpleasant), -1, 1)
 
-        moved = self._relate(relation, person, act, sure, surprise, len(reading["facts"]))
+        moved = self._relate(relation, person, act, sure * meant, surprise, len(reading["facts"]))
         together = relation.romance.stage == "together"
         drawn = self._court(person, reading, signal)
         if act.verdict is not None and relation.last_action:
@@ -441,6 +453,16 @@ class Mind:
                 "heart": drawn,
                 "left": together and relation.romance.stage != "together",
                 "plain": plain, "inputs": inputs, "guessed": told["guess"] if told else None}
+
+    def meant(self, person, reading):
+        """How much of a harsh message counts, by what she has learnt about who says it.
+
+        The same words hurt less from someone who is teasing. At least a quarter always counts.
+        """
+        if not self.leads or reading["act"] not in HURTFUL:
+            return 1.0
+        means = self.sense[person]["means"]
+        return .25 + .75 * clip(means["hurting"] + means["strained"])
 
     def _arouse(self, r, relation, surprise, signal, missed):
         t, bond = self.traits, relation.values
@@ -808,9 +830,24 @@ class Mind:
             scores = {a: s + relation.nudge.get(a, 0.0) for a, s in scores.items()}
         return scores
 
+    def _led(self, event, scores):
+        """Let the learnt core move the choice: it imagines how each way of answering would turn out.
+
+        Only among actions that fit the moment, and after the limits have taken out what may not be done.
+        """
+        if not self.leads:
+            return scores
+        fitting = {a: s for a, s in scores.items() if s > 0}
+        if len(fitting) < 2:
+            return scores
+        values = self.heart.imagine(event["person"])
+        best = max(values[DID[a]] for a in fitting)
+        spread = max(values.values()) - min(values.values()) or 1.0
+        return {a: max(.01, s + SWAY * (values[DID[a]] - best) / spread) if s > 0 else s for a, s in scores.items()}
+
     def decide(self, event):
         """Choose what to do and how much feeling to show. Feelings push; limits hold."""
-        scores = self.weigh(event)
+        scores = self._led(event, self.weigh(event))
         action = max(scores, key=lambda a: scores[a])
         now, due, t = self.emotions(), self.emotions(event["person"]), self.traits
         share, most = EXPRESSION[action]
@@ -845,6 +882,8 @@ class Mind:
     def acted(self, event):
         relation, action = self.relation(event["person"]), event["decision"]["action"]
         relation.last_action = action
+        if self.heart:
+            self.heart.did(event["person"], DID[action])
         self._raise(event)
         romance, choice = relation.romance, event["decision"].get("romance")
         if choice and not romance.minor:
