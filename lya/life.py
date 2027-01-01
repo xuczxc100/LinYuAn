@@ -211,7 +211,7 @@ class Lya:
     def _lineage(self):
         """The version in use and the ones it replaced, newest first."""
         version = self.mind.version
-        return [version, *self.mind.trained[version]["before"]] if version else []
+        return [version, *self.mind.trained[version].get("before", ())] if version else []
 
     def untrain(self):
         """Go back to the weights before the last training."""

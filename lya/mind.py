@@ -27,7 +27,7 @@ UNPLEASANT = ("sadness", "anger", "fear", "disgust", "disappointment", "guilt", 
 MOOD_HALF_LIFE = 12 * HOUR
 CONFLICT_HALF_LIFE = 14 * DAY
 GONE = 0.01
-CORE = 1  # raise when the rules below change: old events would then feel different
+CORE = 2  # raise when the rules below change: old events would then feel different
 
 TRAITS = {
     "openness": 0.91, "conscientiousness": 0.76, "extraversion": 0.63,
@@ -470,7 +470,7 @@ class Mind:
         if event["kind"] == "training":
             # Undoing names the earlier versions, newest first; a deleted one is passed over.
             if event.get("undo"):
-                self.version = next((i for i in event["before"] if i in self.trained), None)
+                self.version = next((i for i in event.get("before", ()) if i in self.trained), None)
             elif network.sound(event["weights"], INPUTS, len(HALF_LIFE) + len(ACTIONS)):
                 self.trained[event["id"]] = event
                 self.version = event["id"]

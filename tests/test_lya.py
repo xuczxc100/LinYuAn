@@ -568,6 +568,13 @@ class Training(Case):
         self.assertIsNone(self.lya.mind.version)
         self.assertFalse(self.lya.untrain())
 
+    def test_trainings_recorded_without_ancestors_still_work(self):
+        weights = {"in": [[.1] * INPUTS] * 8, "out": [[.1] * 9] * 22}
+        self.lya._record("training", "", weights=weights, learnt_from=[])
+        self.assertTrue(self.lya.untrain())
+        self.lya._record("training", "", weights=None, learnt_from=[], undo=True)
+        self.assertIsNone(self.lya.relive().weights)
+
     def test_damaged_weights_are_left_out(self):
         for weights in ({"in": [[float("nan")] * INPUTS] * 8, "out": [[.1] * 9] * 22},
                         {"in": [[.1] * 3] * 8, "out": [[.1] * 9] * 22}):
