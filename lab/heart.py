@@ -67,10 +67,6 @@ class Needs:
     LONG = 4.0                                  # 隔很久時，時間的影響是平常的幾倍
     weight = torch.full((len(NEEDS),), 1.0)     # 總和固定為 4，人格只能改變比例
 
-    @classmethod
-    def discomfort(cls, gaps, weight=None):
-        return (gaps ** 2 * (cls.weight if weight is None else weight)).sum(-1)
-
     @staticmethod
     def learnt(after, before):
         """新鮮：對這個人的看法改變了多少（KL）。"""
@@ -111,7 +107,10 @@ class Needs:
 
 
 class Worth(nn.Module):
-    """預期：從現在起，不適大概會減少或增加多少。"""
+    """預期：從現在起，每種需求帶來的不適各會減少或增加多少。
+
+    分開預期，人格改變需求的比重時就不必重學，也說得出難過是因為哪一種需求。
+    """
 
     def __init__(self, hidden=32, knows_person=True, people_size=32):
         super().__init__()
@@ -119,7 +118,7 @@ class Worth(nn.Module):
         self.of_person = nn.Linear(people_size, hidden, bias=False)
         self.of_words = nn.Embedding(SEEN, hidden)
         self.of_now = nn.Linear(STATES + len(NEEDS) * 2 + 1, hidden)
-        self.out = nn.Linear(hidden, 1)
+        self.out = nn.Linear(hidden, len(NEEDS))
         nn.init.normal_(self.of_words.weight, 0, .1)
 
     def forward(self, h, seen, judged, gaps, ahead):
@@ -128,14 +127,15 @@ class Worth(nn.Module):
         whole = now + self.of_words(seen)
         if self.knows:
             whole = whole + self.of_person(h)
-        return self.out(whole.tanh())[..., 0]
+        return self.out(whole.tanh())
 
 
 class Self:
     """她此刻的內在狀態，以及一次相處中的一步。"""
 
     def __init__(self, person, worth, people, weight=None, gaps=None):
-        self.person, self.worth, self.weight = person, worth, weight
+        self.person, self.worth = person, worth
+        self.weight = Needs.weight if weight is None else weight
         self.h = torch.zeros(people, person.hidden)
         self.gaps = torch.full((people, len(NEEDS)), .4) if gaps is None else gaps
         self.ahead = torch.zeros(people)        # 最近猜得比自以為的準多少
@@ -146,8 +146,8 @@ class Self:
         gaps, self.ahead = self._hear(seen, self.h, self.gaps, self.ahead, self.asked_of, self.reply)
         self.gaps, self.seen = gaps, seen
         self.judged = self.person.judge(self.h, seen)
-        self.v = self.worth(self.h, seen, self.judged, gaps, self.ahead)
-        self.d = Needs.discomfort(gaps, self.weight)
+        self.each = self.worth(self.h, seen, self.judged, gaps, self.ahead)
+        self.v, self.d = (self.each * self.weight).sum(-1), (gaps ** 2 * self.weight).sum(-1)
         return self.v
 
     def _hear(self, seen, h, gaps, ahead, asked_of, reply):
@@ -186,7 +186,7 @@ class Self:
         g2, ahead = self._hear(nxt, wide(h), wide(gaps).expand(-1, s, -1), wide(each(self.ahead)),
                                wide(said(each(self.seen))), wide(reply))
         v = self.worth(wide(h), nxt, self.person.judge(wide(h), nxt), g2, ahead)
-        value = self.d.repeat_interleave(w)[:, None] - Needs.discomfort(g2, self.weight) + GAMMA * v
+        value = self.d.repeat_interleave(w)[:, None] + ((GAMMA * v - g2 ** 2) * self.weight).sum(-1)
         mean = (chance * value).sum(-1)
         spread = (chance * (value - mean[:, None]) ** 2).sum(-1)
         mean, spread = mean.view(n, w), spread.view(n, w)
@@ -253,8 +253,9 @@ def learn_worth(person, seed, rounds=100, people=96, steps=40, knows_person=True
             s = [r[k][pick] for k in ("h", "seen", "judged", "gaps", "ahead")]
             with torch.no_grad():
                 later = slow_copy(*s)[:, 1:]
-                aim = r["d"][pick, :-1] - r["d"][pick, 1:] + GAMMA * later
-            loss = ((worth(*s)[:, :-1] - aim) ** 2).mean()
+                pain = r["gaps"][pick] ** 2
+                aim = pain[:, :-1] - pain[:, 1:] + GAMMA * later
+            loss = ((worth(*s)[:, :-1] - aim) ** 2).sum(-1).mean()
             optimizer.zero_grad()
             loss.backward()
             nn.utils.clip_grad_norm_(worth.parameters(), 1.0)
