@@ -15,6 +15,7 @@ from .mind import ACTIONS, CORE, HALF_LIFE, Mind, bigrams
 TRAINERS = {"lessons": learning.train, "reactions": foresight.train}
 ENOUGH = {"lessons": 7, "reactions": 20}  # new examples before she trains by herself
 RECENT = 6  # earlier exchanges shown to the language model
+AWAKE = range(9, 22)  # hours of the day in which she may write first
 
 
 def home():
@@ -113,8 +114,7 @@ class Lya:
         now = self.clock()
         mind = copy.deepcopy(self.mind)
         mind.pass_time(now)
-        recent = self.events(person, RECENT, "message")
-        turns = [{"them": e["text"], "lya": "" if e["reply"] == REMOVED else e["reply"]} for e in recent]
+        recent, turns = self._recent(person)
         known = mind.recall(person, text)
         romance = mind.relation(person).romance
         reading = language.read(self.model, {
@@ -126,18 +126,64 @@ class Lya:
                  "text": text, "reading": reading, "model": self.model.name, "core": CORE}
         recalled = mind.recall(person, " ".join([text, *reading["look_for"]]))
         event["recalled"] = [m.id for m in recalled]
+        recalled, wants = self._in_mind(mind, person, recalled)
         # Everything the language model saw, so that forgetting can find what came of it.
-        event["seen"] = sorted({m.id for m in [*known, *recalled]})
+        event["seen"] = sorted({m.id for m in [*known, *recalled, *wants]})
         event["context"] = [e["id"] for e in recent]
         left = mind.feel(event)["left"]
         event["decision"] = mind.decide(event)
-        event["reply"] = language.speak(self.model, self._state(mind, event, recalled, turns, left))
+        event["reply"] = language.speak(self.model, self._state(mind, event, recalled, wants, turns, left))
         mind.acted(event)
         self._write(event)
         self.mind = mind
         return event
 
-    def _state(self, mind, event, recalled, turns, left):
+    def _recent(self, person):
+        recent = [e for e in self.events(person) if e["kind"] in ("message", "initiative")][-RECENT:]
+        return recent, [{"them": e["text"], "lya": "" if e["reply"] == REMOVED else e["reply"]} for e in recent]
+
+    @staticmethod
+    def _in_mind(mind, person, recalled):
+        """What she goes into a reply with: what came up, what she believes, and what she wants."""
+        there = {m.id for m in recalled}
+        return [*recalled, *(m for m in mind.beliefs(person) if m.id not in there)], mind.wants(person)
+
+    def may_write(self, person):
+        """Whether she would write to them first at this moment."""
+        now = self.clock()
+        if time.localtime(now).tm_hour not in AWAKE:
+            return False
+        mind = copy.deepcopy(self.mind)
+        mind.pass_time(now)
+        return mind.would_reach(person)
+
+    def reach_out(self, person):
+        """Write first, if she wants to. Returns the event, or None."""
+        person = named(person)
+        if not self.may_write(person):
+            return None
+        now = self.clock()
+        mind = copy.deepcopy(self.mind)
+        mind.pass_time(now)
+        recent, turns = self._recent(person)
+        about = mind.recall(person, " ".join(w.text for w in mind.wants(person)))
+        recalled, wants = self._in_mind(mind, person, about)
+        event = {"id": self._next_id(), "time": now, "kind": "initiative", "person": person, "text": "",
+                 "reading": {"why": "", "look_for": [], "facts": []}, "recalled": [],
+                 "seen": sorted({m.id for m in [*recalled, *wants]}), "context": [e["id"] for e in recent],
+                 "decision": {"action": "reach_out", "romance": None, "urge": round(mind.urge(person), 3),
+                              "expression": round(min(.6, max(mind.emotions(person).values())), 3)},
+                 "model": self.model.name, "core": CORE}
+        event["reply"] = language.speak(self.model, self._state(mind, event, recalled, wants, turns, False))
+        mind.live(event)
+        self._write(event)
+        self.mind = mind
+        return event
+
+    def let_reach(self, person, allowed):
+        return self._record("setting", named(person), may_reach=bool(allowed))
+
+    def _state(self, mind, event, recalled, wants, turns, left):
         person = event["person"]
         due = mind.emotions(person)
         strongest = sorted((e for e in due if due[e] > .08), key=lambda e: -due[e])[:4]
@@ -157,8 +203,10 @@ class Lya:
             "character": {k: round(v, 2) for k, v in mind.traits.items()},
             "understood_as": event["reading"]["why"],
             "memories": [{"text": m.text, "kind": "changed" if m.replaced_by else m.kind,
+                          **({"about": m.about} if m.kind == "reflection" else {}),
                           "sure": round(m.confidence, 2),
                           "day": time.strftime("%Y-%m-%d", time.localtime(m.time))} for m in recalled],
+            "wants": [m.text for m in wants],
         }
 
     def reflect(self, person, least=6):
@@ -168,17 +216,21 @@ class Lya:
         for event in self.events(person):
             if event["kind"] == "reflection":
                 fresh = []
-            elif event["kind"] == "message":
+            elif event["kind"] in ("message", "initiative"):
                 fresh.append(event)
         fresh = fresh[-30:]
-        if len(fresh) < least:
+        if sum(e["kind"] == "message" for e in fresh) < least:
             return None
-        thoughts = language.reflect(self.model, {**_called(person), "turns": [
+        held = [*self.mind.beliefs(person, 12), *self.mind.wants(person)]
+        thoughts = language.reflect(self.model, {**_called(person), "thoughts": [
+            {"id": m.id, "about": m.about, "text": m.text, "sure": round(m.confidence, 2)} for m in held],
+            "turns": [
             {"id": e["id"], "them": e["text"], "lya": e["reply"], "understood_as": e["reading"]["why"],
              "action": e["decision"]["action"]} for e in fresh]})
         event = {"id": self._next_id(), "time": self.clock(),
                  "kind": "reflection", "person": person, "reading": {"thoughts": thoughts},
-                 "context": [e["id"] for e in fresh], "recalled": [], "seen": [], "model": self.model.name,
+                 "context": [e["id"] for e in fresh], "recalled": [],
+                 "seen": [m.id for m in held], "model": self.model.name,
                  "core": CORE}
         mind = copy.deepcopy(self.mind)
         mind.live(event)
@@ -294,6 +346,10 @@ class Lya:
                 if number in numbers or event["about"] in gone:
                     gone.add(number)
                 continue
+            if event["kind"] == "setting":
+                if number in numbers:
+                    gone.add(number)
+                continue
             if event["kind"] == "training":  # weights remember what they were trained on
                 if gone & set(event["learnt_from"]):
                     gone.add(number)
@@ -309,7 +365,7 @@ class Lya:
                 gone.add(number)
                 marks |= _wording(event) - mine - COMMON
                 continue
-            if event["kind"] == "message":
+            if event["kind"] in ("message", "initiative"):
                 emptied = _scrub(event, direct, marks)
                 if emptied is not None:
                     changed.append(event)
@@ -324,6 +380,7 @@ class Lya:
         gone, changed, _ = self.plan_forgetting(numbers)
         if not gone:
             return [], []
+        reached = {p: r.reached for p, r in self.mind.relations.items() if r.reached is not None}
         self.db.execute("BEGIN IMMEDIATE")
         try:
             self.db.executemany("DELETE FROM events WHERE id=?", [(i,) for i in gone])
@@ -334,6 +391,11 @@ class Lya:
             self.db.execute("ROLLBACK")
             raise
         self.mind = self.relive()
+        for person, when in reached.items():
+            # Deleting what she wrote must not let her write again at once: keep only the time.
+            now = self.mind.relations.get(person)
+            if now and now.messages and (now.reached is None or now.reached < when):
+                self._record("setting", person, may_reach=now.may_reach, reached=when)
         with contextlib.suppress(sqlite3.Error):  # only tidying: secure_delete has wiped the content
             self.db.execute("VACUUM")
         return gone, [e["id"] for e in changed]

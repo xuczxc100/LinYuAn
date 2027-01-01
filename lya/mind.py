@@ -27,7 +27,7 @@ UNPLEASANT = ("sadness", "anger", "fear", "disgust", "disappointment", "guilt", 
 MOOD_HALF_LIFE = 12 * HOUR
 CONFLICT_HALF_LIFE = 14 * DAY
 GONE = 0.01
-CORE = 3  # raise when the rules below change: old events would then feel different
+CORE = 4  # raise when the rules below change: old events would then feel different
 
 TRAITS = {
     "openness": 0.91, "conscientiousness": 0.76, "extraversion": 0.63,
@@ -50,7 +50,7 @@ RELATION_RATE, RELATION_PER_DAY = 0.1, 0.15
 NEEDS = {"connection": 0.25, "competence": 0.15, "respect": 0.05, "novelty": 0.3}
 
 ACTIONS = ("answer", "clarify", "explore", "share_feeling", "comfort", "celebrate",
-           "apologize", "make_peace", "set_boundary", "respect_boundary")
+           "apologize", "make_peace", "set_boundary", "respect_boundary", "disagree")
 
 
 @dataclass(frozen=True)
@@ -114,6 +114,7 @@ LET_GO = ("withdraw", "boundary", "goodbye")
 # After being asked to stop, LYA does not press with questions or her own feelings.
 WITHDRAWN_FOR, BOUNDARY_FOR = 6 * HOUR, 14 * DAY
 PRESSING = ("explore", "share_feeling", "clarify")
+AGAINST = .4  # how much something must go against what she stands for before she says so
 UNCLEAR = .4  # below this certainty a message may always be asked about
 
 # How much of a feeling an action lets out, and the most it may ever let out.
@@ -121,6 +122,7 @@ EXPRESSION = {
     "answer": (.5, .5), "clarify": (.4, .4), "explore": (.6, .6), "share_feeling": (1.0, .9),
     "comfort": (.7, .7), "celebrate": (1.0, 1.0), "apologize": (.6, .5),
     "make_peace": (.7, .6), "set_boundary": (.5, .4), "respect_boundary": (.2, .15),
+    "disagree": (.7, .7),
 }
 
 UNIT = ("novelty", "relevance", "certainty", "controllability", "social_significance", "expectedness")
@@ -152,6 +154,16 @@ class Feeling:
     since: float
 
 
+# What a thought of hers can be about; "want" is something she means to do or talk about.
+ABOUT = ("them", "us", "self", "want")
+GIVEN_UP = .35  # a belief less sure than this is no longer held
+WANTS, WANT_LASTS = 3, 21 * DAY
+
+# Writing first. She may, once a day; without an answer she lets a week pass.
+REACH_AFTER, REACH_AGAIN, REACH_UNANSWERED = 8 * HOUR, DAY, 7 * DAY
+REACH_KNOWN, REACH_URGE = 5, .3
+
+
 @dataclass
 class Memory:
     id: str
@@ -166,6 +178,10 @@ class Memory:
     sources: list
     replaced_by: str | None = None
     used: int = 0
+    about: str = "them"  # for reflections, one of ABOUT
+    doubts: list = field(default_factory=list)  # events that speak against it
+    first: float = 0.0  # how sure she was when it first came to her
+    basis: int = 0  # how many events it first rested on
 
 
 @dataclass
@@ -196,6 +212,9 @@ class Relation:
     withdrawn_until: float = 0.0
     boundaries: list = field(default_factory=list)  # (event, their words, holding back until)
     romance: Romance = field(default_factory=Romance)
+    may_reach: bool = True  # whether she may write first
+    reached: float | None = None  # when she last did
+    unanswered: bool = False
 
 
 # What she goes by when guessing how a reply will be taken: the message, what she did, the usual.
@@ -237,9 +256,12 @@ class Mind:
                 f.since -= self.time - now
             for relation in self.relations.values():
                 relation.withdrawn_until -= self.time - now
+                if relation.reached is not None:
+                    relation.reached -= self.time - now
                 if relation.foresees:
                     relation.foresees["time"] -= self.time - now
-                relation.boundaries = [(i, words, t - self.time + now) for i, words, t in relation.boundaries]
+                relation.boundaries = [(i, words, t and t - self.time + now)
+                                       for i, words, t in relation.boundaries]
             for m in self.memories.values():
                 m.time = min(m.time, now)
             self.spent = {what: [(t - self.time + now, x) for t, x in past]
@@ -355,6 +377,7 @@ class Mind:
             relation.withdrawn_until = 0.0
             relation.boundaries = [b for b in relation.boundaries if b[0] not in reading.get("lifts", ())]
         relation.messages += 1
+        relation.unanswered = False
         relation.last_time = self.time
         return {"felt": felt, "relation": moved, "traits": grown, "surprise": surprise,
                 "heart": drawn,
@@ -516,19 +539,88 @@ class Mind:
                 self.memories[used].used += 1
 
     def reflect(self, event):
-        """Keep conclusions as conclusions: never as something that happened."""
+        """Keep conclusions as conclusions: never as something that happened.
+
+        What came later can make a belief surer, or overturn it. How sure is counted
+        from the events for and against, not taken from the language model's word.
+        """
         self.pass_time(event["time"])
         for i, thought in enumerate(event["reading"]["thoughts"]):
-            new = Memory(f"{event['id']}.{i}", event["id"], event["person"], "reflection",
-                         thought["text"], .6, 0.0, min(.6, thought["confidence"]), self.time,
-                         thought["sources"])
-            self.memories[new.id] = new
+            number = f"{event['id']}.{i}"
+            if thought.get("updates"):
+                self._weigh_belief(self.memories.get(thought["updates"]), thought, event, number)
+                continue
+            sure = min(.6, thought["confidence"])
+            self.memories[number] = Memory(
+                number, event["id"], event["person"], "reflection", thought["text"], .6, 0.0, sure,
+                self.time, thought["sources"], about=thought.get("about", "them"), first=sure,
+                basis=len(thought["sources"]))
+
+    def _weigh_belief(self, belief, thought, event, number):
+        if not belief or belief.kind != "reflection" or belief.person != event["person"] or belief.replaced_by:
+            return
+        if belief.about == "want":
+            if not thought["holds"]:  # done, or no longer wanted
+                belief.replaced_by = number
+            return
+        known = {*belief.sources, *belief.doubts}
+        fresh = [s for s in thought["sources"] if s not in known]
+        if thought["holds"]:
+            belief.sources = [*belief.sources, *fresh]
+        else:
+            belief.doubts = [*belief.doubts, *fresh]
+        more = len(belief.sources) - belief.basis
+        belief.confidence = min(.9, (2 * belief.first + more) / (2 + more + len(belief.doubts)))
+        if not thought["holds"] and belief.confidence < GIVEN_UP:
+            belief.replaced_by = number
+
+    def beliefs(self, person, most=4):
+        """What she has come to think about them, the two of them and herself, surest first."""
+        held = [m for m in self.memories.values() if m.person == person and m.kind == "reflection"
+                and m.about != "want" and not m.replaced_by]
+        return sorted(held, key=lambda m: (-m.confidence, -m.time, m.id))[:most]
+
+    def wants(self, person):
+        """What she means to do or talk about with them, newest first."""
+        open_ = [m for m in self.memories.values() if m.person == person and m.about == "want"
+                 and not m.replaced_by and self.time - m.time < WANT_LASTS]
+        return sorted(open_, key=lambda m: (-m.time, m.id))[:WANTS]
+
+    # ---- writing first -------------------------------------------------------
+
+    def urge(self, person):
+        """How much she wants to write to them herself."""
+        relation = self.relation(person)
+        close = max(relation.values["intimacy"], relation.romance.heart)
+        return (.5 * self.needs["connection"] + .3 * close + .2 * bool(self.wants(person))
+                + .15 * (relation.romance.stage == "together") - .5 * relation.values["conflict"])
+
+    def would_reach(self, person):
+        """Whether she writes first now. Being asked not to press or disturb settles it."""
+        relation = self.relations.get(person)
+        if not relation or not relation.may_reach or relation.messages < REACH_KNOWN:
+            return False
+        if self.time < relation.withdrawn_until or any(until for _, _, until in relation.boundaries):
+            return False
+        if self.time - relation.last_time < REACH_AFTER:
+            return False
+        pause = REACH_UNANSWERED if relation.unanswered else REACH_AGAIN
+        if relation.reached is not None and self.time - relation.reached < pause:
+            return False
+        return self.urge(person) >= REACH_URGE
+
+    def reached_out(self, event):
+        self.pass_time(event["time"])
+        relation = self.relation(event["person"])
+        relation.reached, relation.unanswered = self.time, True
+        relation.last_action = relation.foresees = None  # what they say next is not about the reply before
+        self.needs["connection"] = clip(self.needs["connection"] - .1)
 
     # ---- remembering -------------------------------------------------------
 
     def recall(self, person, text, limit=8):
         """This person's memories only, best first: what fits the words, and a few that matter."""
-        mine = [m for m in self.memories.values() if m.person == person]
+        mine = [m for m in self.memories.values() if m.person == person and m.about != "want"]
         if not mine:
             return []
         grams = {m.id: bigrams(m.text) for m in mine}
@@ -579,9 +671,13 @@ class Mind:
                               if fit else 0.0)
         if "clarify" in allowed and reading["certainty"] < UNCLEAR:
             scores["clarify"] = max(scores["clarify"], .4 + pull["clarify"])
+        against = reading.get("against", 0.0)
+        # An insult calls for a boundary, which is standing up for herself already.
+        if "disagree" in allowed and reading["act"] != "insult" and against >= AGAINST and reading["certainty"] >= UNCLEAR:
+            scores["disagree"] = 1.5 * against * (.6 + .5 * t["assertiveness"])
         if relation.tried:
-            # Protecting a boundary, hers or theirs, is never unlearnt by being criticised for it.
-            risk = {a: 0.0 if a.endswith("_boundary") else self.risk(relation, reading["act"], a)
+            # Standing by a boundary or by what she thinks is never unlearnt by being criticised for it.
+            risk = {a: 0.0 if a.endswith("_boundary") or a == "disagree" else self.risk(relation, reading["act"], a)
                     for a in scores}
             least = min((risk[a] for a, s in scores.items() if s > 0), default=0.0)
             # Something that fits stays ahead of everything that does not.
@@ -646,6 +742,13 @@ class Mind:
         """Take in one recorded event completely."""
         if event["kind"] == "reflection":
             return self.reflect(event)
+        if event["kind"] == "initiative":
+            return self.reached_out(event)
+        if event["kind"] == "setting":
+            relation = self.relation(event["person"])
+            relation.may_reach = event["may_reach"]
+            relation.reached = event.get("reached", relation.reached)
+            return None
         if event["kind"] == "lesson":  # counts once it is trained on
             return None
         if event["kind"] == "training":

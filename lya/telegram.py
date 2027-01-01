@@ -23,11 +23,14 @@ from .life import Asleep, Lya, home
 
 LONGEST = 4000       # Telegram allows 4096 characters in one message
 QUIET = 30 * 60      # think back after this long without a message
+LOOK = 15 * 60       # how often she considers writing first
+REST = 3 * 60 * 60   # and how long she leaves it after that failed
 HELP = """直接跟我說話就好。
 
 /why 我剛才為什麼那樣回
 /state 我現在的情緒
-/memories 我記得你什麼
+/memories 我記得你什麼、怎麼想、想做什麼
+/initiative 關　不要我主動找你（開 可以打開）
 /relation 我和你的關係
 /teach 安慰　剛才怎樣回應比較好
 /teach 難過 0.6　剛才某種情緒該有多強
@@ -112,6 +115,8 @@ def command(lya, person, text, listed):
         return printed(terminal.show_memories, lya, person)
     if name == "/relation":
         return printed(terminal.show_people, lya, person)
+    if name == "/initiative":
+        return printed(terminal.initiative, lya, person, words)
     if name == "/teach":
         number = int(words.pop(0)) if words and words[0].isdecimal() else None
         return printed(terminal.teach, lya, person, number, words)
@@ -166,7 +171,11 @@ class Post:
             self.next = 0  # Telegram then gives whatever has not been dealt with
         self.outbox = []  # (chat, text) not delivered yet, oldest first
         self.listed = {}  # person -> what /forget last showed them
-        self.last = {}  # person -> when they last wrote, until thought back over
+        # person -> when they last wrote, until thought back over. What a restart cut short is caught up.
+        self.last = {str(user): time.monotonic() for user in users}
+        self.spoke = set()  # who wrote since she woke up
+        self.looked = time.monotonic()
+        self.rest = {}  # person -> no writing first before this
 
     def round(self, wait=50):
         self.deliver()
@@ -181,6 +190,28 @@ class Post:
             self.receive(update.get("message") or {})
             self.deliver()
         self.think_back()
+        self.write_first()
+
+    def write_first(self):
+        """Now and then she may have something to say herself."""
+        if time.monotonic() - self.looked < LOOK or self.outbox:
+            return
+        self.looked = time.monotonic()
+        for user in sorted(self.users):
+            if self.rest.get(user, 0) > self.looked:
+                continue
+            event, sent = None, False
+            try:
+                event = self.lya.reach_out(str(user))
+                for part in pieces(event["reply"]) if event else ():
+                    self.api.call("sendMessage", chat_id=user, text=part)
+                    sent = True
+            except (LanguageError, Refused, ValueError, sqlite3.Error, OSError) as error:
+                print(f"did not write: {type(error).__name__}", file=sys.stderr, flush=True)
+                self.rest[user] = time.monotonic() + REST
+                if event and not sent:  # never said, and by the time it could be it may not fit
+                    with contextlib.suppress(sqlite3.Error):
+                        self.lya.forget([event["id"]])
 
     def deliver(self):
         """Send what is waiting. Without a connection it stays waiting."""
@@ -203,6 +234,7 @@ class Post:
         with typing(self.api, chat["id"]):
             reply = answer(self.lya, person, message["text"], self.listed)
         self.last[person] = time.monotonic()
+        self.spoke.add(person)
         self.outbox += [(chat["id"], part) for part in pieces(reply)]
 
     def think_back(self):
@@ -212,6 +244,8 @@ class Post:
                 del self.last[person]
                 with contextlib.suppress(LanguageError, ValueError, sqlite3.Error, OSError):
                     self.lya.reflect(person)
+                if person not in self.spoke:
+                    continue
                 try:
                     for part, report in self.lya.grow():
                         self.outbox.append((int(person), GROWN[part].format(**report)

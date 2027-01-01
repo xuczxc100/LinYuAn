@@ -10,7 +10,7 @@ import unittest
 
 from unittest import mock
 
-from lya import __main__ as cli, foresight, language, telegram
+from lya import __main__ as cli, foresight, language, life, telegram
 from lya.life import Asleep, Lya
 from lya.mind import (ACTIONS, ACTS, DAY, HOUR, INPUTS, LET_GO, RELATION, TRAITS, TRAIT_REACH, Mind)
 
@@ -18,7 +18,7 @@ from lya.mind import (ACTIONS, ACTS, DAY, HOUR, INPUTS, LET_GO, RELATION, TRAITS
 def reading(act="chat", **changes):
     base = dict(act=act, novelty=.3, relevance=.8, certainty=.9, controllability=.5,
                 social_significance=.6, expectedness=.5, goal_congruence=0.0, their_feeling=0.0,
-                responsibility="circumstance", romance="none", why="", look_for=[], lifts=[], stop_asking=False, facts=[])
+                responsibility="circumstance", romance="none", against=0.0, why="", look_for=[], lifts=[], stop_asking=False, facts=[])
     return {**base, **changes}
 
 
@@ -28,6 +28,10 @@ PRAISE = reading("praise", goal_congruence=.9, responsibility="other")
 
 def fact(text, kind="said", importance=.6, confidence=.9, replaces=""):
     return dict(text=text, kind=kind, importance=importance, confidence=confidence, replaces=replaces)
+
+
+def thought(text, sources, about="them", confidence=.6, updates="", holds=True):
+    return dict(text=text, about=about, confidence=confidence, sources=sources, updates=updates, holds=holds)
 
 
 class Script:
@@ -516,12 +520,159 @@ class Remembering(Case):
     def test_reflection_stays_a_guess_with_sources(self):
         self.say("a", reading())
         self.model.next.append({"thoughts": [
-            {"text": "他可能累了", "confidence": 1.0, "sources": [1, 77]},
-            {"text": "沒有依據", "confidence": 1.0, "sources": [77]}]})
+            thought("他可能累了", [1, 77], confidence=1.0),
+            thought("沒有依據", [77], confidence=1.0)]})
         self.lya.reflect("a", least=1)
         found = [m for m in self.lya.mind.memories.values() if m.kind == "reflection"]
         self.assertEqual([("他可能累了", [1], .6)], [(m.text, m.sources, m.confidence) for m in found])
         self.assertIsNone(self.lya.reflect("a", least=1))
+
+
+class Will(Case):
+    """Her own view, what she believes and wants, and writing first."""
+
+    def setUp(self):
+        super().setUp()
+        awake = mock.patch.object(life, "AWAKE", range(24))
+        awake.start()
+        self.addCleanup(awake.stop)
+
+    def think(self, *thoughts):
+        self.model.next.append({"thoughts": list(thoughts)})
+        return self.lya.reflect("a", least=1)
+
+    def talk(self, times=5, person="a"):
+        for _ in range(times):
+            last = self.say(person, reading("share_good", goal_congruence=.3))
+        return last["id"]
+
+    def replays(self):
+        self.assertEqual(self.lya.relive().memories, self.lya.mind.memories)
+        for person, relation in self.lya.relive().relations.items():
+            self.assertEqual(relation, self.lya.mind.relation(person))
+
+    def test_she_says_no_and_criticism_does_not_cure_it(self):
+        demand = reading("request", against=.8)
+        for _ in range(6):
+            self.assertEqual("disagree", self.say("a", demand)["decision"]["action"])
+            self.say("a", reading("criticism", goal_congruence=-.4))
+        self.assertEqual("answer", self.say("a", reading("request", against=.2))["decision"]["action"])
+        self.assertEqual("respect_boundary", self.say("a", reading("boundary", against=1))["decision"]["action"])
+
+    def test_evidence_makes_a_belief_surer_or_overturns_it(self):
+        first = self.talk(1)
+        self.think(thought("對方喜歡安靜", [first]), thought("我容易心急", [first], "self"))
+        liked, mine = self.lya.mind.beliefs("a")
+        for _ in range(3):
+            n = self.talk(1)
+            self.think(thought("", [n], updates=liked.id), thought("", [n], updates=mine.id, holds=False))
+        belief = self.lya.mind.memories[liked.id]
+        self.assertGreater(belief.confidence, .6)
+        self.assertEqual(4, len(belief.sources))
+        self.assertTrue(self.lya.mind.memories[mine.id].replaced_by)
+        self.assertEqual([liked.id], [m.id for m in self.lya.mind.beliefs("a")])
+        self.talk(20)  # being remembered is not evidence
+        self.assertEqual(belief.confidence, self.lya.mind.memories[liked.id].confidence)
+        self.replays()
+
+    def test_a_want_stays_until_done_and_reaches_her_words(self):
+        self.think(thought("想聽對方說旅行的事", [self.talk(1)], "want"))
+        self.say("a", reading())
+        self.assertEqual(["想聽對方說旅行的事"], self.model.seen[-1]["wants"])
+        self.say("b", reading())
+        self.assertEqual([], self.model.seen[-1]["wants"])
+        want = self.lya.mind.wants("a")[0]
+        self.think(thought("", [self.talk(1)], "want", updates=want.id, holds=False))
+        self.assertEqual([], self.lya.mind.wants("a"))
+
+    def test_made_up_references_are_left_out(self):
+        n = self.talk(1)
+        self.assertEqual([], self.think(thought("", [n], updates="99.0"), thought("", [n])))
+
+    def test_forgetting_takes_beliefs_and_what_rested_on_them(self):
+        first = self.talk(1)
+        self.think(thought("對方怕狗", [first]))
+        self.say("a", reading())
+        self.lya.forget([first])
+        self.assertEqual([], self.lya.mind.beliefs("a"))
+        self.assertNotIn("怕狗", json.dumps(self.lya.events(), ensure_ascii=False))
+        self.assertEqual(life.REMOVED, self.lya.events(kind="message")[-1]["reply"])
+
+    def test_she_writes_first_but_does_not_flood(self):
+        self.talk()
+        self.assertIsNone(self.lya.reach_out("a"))
+        self.now += 3 * DAY
+        event = self.lya.reach_out("a")
+        self.assertEqual("initiative", event["kind"])
+        self.assertEqual("reach_out", self.model.seen[-1]["decision"]["action"])
+        self.now += 3 * DAY
+        self.assertIsNone(self.lya.reach_out("a"))
+        self.now += 5 * DAY
+        self.assertIsNotNone(self.lya.reach_out("a"))
+        before = dict(self.lya.mind.relation("a").values)
+        self.now += HOUR
+        self.say("a", reading())
+        self.assertEqual(event["reply"], self.model.seen[-1]["recent"][-2]["lya"])
+        self.assertGreaterEqual(self.lya.mind.relation("a").values["trust"], before["trust"])
+        self.replays()
+
+    def test_she_does_not_write_when_told_not_to(self):
+        self.talk()
+        self.talk(person="b")
+        self.say("a", reading("boundary", stop_asking=True))
+        self.lya.let_reach("b", False)
+        self.now += 60 * DAY
+        self.assertIsNone(self.lya.reach_out("a"))
+        self.assertIsNone(self.lya.reach_out("b"))
+        self.assertIsNone(self.lya.reach_out("stranger"))
+        self.lya.let_reach("b", True)
+        with mock.patch.object(life, "AWAKE", ()):
+            self.assertIsNone(self.lya.reach_out("b"))
+        self.assertIsNotNone(self.lya.reach_out("b"))
+
+    def test_what_follows_her_own_message_is_not_about_the_reply_before(self):
+        self.talk()
+        self.now += 3 * DAY
+        self.lya.reach_out("a")
+        habits = dict(self.lya.mind.relation("a").habits)
+        self.say("a", reading("boundary"))
+        self.assertEqual(habits, self.lya.mind.relation("a").habits)
+
+    def test_a_corrected_clock_does_not_silence_her(self):
+        self.talk()
+        self.say("a", reading("boundary"), "不要叫我小名")
+        self.now -= 1
+        self.say("a", reading())
+        self.now += 3 * DAY
+        self.assertIsNotNone(self.lya.reach_out("a"))
+
+    def test_deleting_what_she_wrote_does_not_make_her_write_again(self):
+        self.talk()
+        self.now += 3 * DAY
+        event = self.lya.reach_out("a")
+        self.lya.forget([event["id"]])
+        self.now += HOUR
+        self.assertIsNone(self.lya.reach_out("a"))
+        self.replays()
+        self.now += DAY
+        self.assertIsNotNone(self.lya.reach_out("a"))
+
+    def test_an_insult_still_meets_a_boundary(self):
+        self.assertEqual("set_boundary", self.say("a", {**INSULT, "against": .9})["decision"]["action"])
+
+    def test_writing_first_can_be_forgotten_and_looked_at(self):
+        self.talk()
+        self.think(thought("想聊貓", [1], "want"))
+        self.now += 2 * DAY
+        event = self.lya.reach_out("a")
+        self.assertIn("她想做的事", telegram.printed(cli.show_memories, self.lya, "a"))
+        self.assertIn("主動找你", telegram.printed(cli.show_forgetting, self.lya, "a", [event["id"]]))
+        self.lya.forget([1])
+        self.assertEqual(life.REMOVED, self.lya.events(kind="initiative")[0]["reply"])
+        self.lya.forget([event["id"]])
+        self.assertEqual([], self.lya.events(kind="initiative"))
+        self.lya.forget_person("a")
+        self.assertEqual([], self.lya.events())
 
 
 class Forgetting(Case):
@@ -585,7 +736,7 @@ class Forgetting(Case):
 
     def test_forgetting_follows_reflections_on_what_was_cleaned(self):
         def think(text, source):
-            self.model.next.append({"thoughts": [{"text": text, "confidence": .5, "sources": [source]}]})
+            self.model.next.append({"thoughts": [thought(text, [source], confidence=.5)]})
             self.lya.reflect("a", least=1)
         self.say("a", reading(), "一直想吐")
         think("身體狀況不好", 1)
@@ -685,7 +836,7 @@ class Training(Case):
         self.assertIsNotNone(weights)
 
     def train_by_hand(self, value, learnt_from=()):
-        weights = {"in": [[value] * INPUTS for _ in range(8)], "out": [[value] * 9 for _ in range(22)]}
+        weights = {"in": [[value] * INPUTS for _ in range(8)], "out": [[value] * 9 for _ in range(12 + len(ACTIONS))]}
         return self.lya._record("training", "", weights=weights, learnt_from=list(learnt_from),
                                 before=self.lya._lineage("lessons"))["id"]
 
@@ -707,15 +858,15 @@ class Training(Case):
         self.assertFalse(self.lya.untrain())
 
     def test_trainings_recorded_without_ancestors_still_work(self):
-        weights = {"in": [[.1] * INPUTS] * 8, "out": [[.1] * 9] * 22}
+        weights = {"in": [[.1] * INPUTS] * 8, "out": [[.1] * 9] * (12 + len(ACTIONS))}
         self.lya._record("training", "", weights=weights, learnt_from=[])
         self.assertTrue(self.lya.untrain())
         self.lya._record("training", "", weights=None, learnt_from=[], undo=True)
         self.assertIsNone(self.lya.relive().weights())
 
     def test_damaged_weights_are_left_out(self):
-        for weights in ({"in": [[float("nan")] * INPUTS] * 8, "out": [[.1] * 9] * 22},
-                        {"in": [[.1] * 3] * 8, "out": [[.1] * 9] * 22}):
+        for weights in ({"in": [[float("nan")] * INPUTS] * 8, "out": [[.1] * 9] * (12 + len(ACTIONS))},
+                        {"in": [[.1] * 3] * 8, "out": [[.1] * 9] * (12 + len(ACTIONS))}):
             self.lya._record("training", "", weights=weights, learnt_from=[], before=[])
             self.assertIsNone(self.lya.mind.weights())
         self.say("a", reading())
@@ -977,6 +1128,43 @@ class Telegram(Case):
         self.assertIn("已刪除 3 筆", self.write("/forget 全部 確定"))
         self.assertEqual(["b"], [e["person"] for e in self.lya.events()])
 
+    def test_writes_first_now_and_then(self):
+        for _ in range(5):
+            self.say("7", reading("share_good"))
+        self.now += 3 * DAY
+        self.assertIn("關", self.write("/initiative 關"))
+        with mock.patch.object(life, "AWAKE", range(24)):
+            self.post.looked -= telegram.LOOK
+            self.post.round()
+            self.assertEqual(1, len(self.api.sent))
+            self.write("/initiative 開")
+            self.post.looked -= telegram.LOOK
+            self.post.round()
+            self.post.round()
+        self.assertEqual(1, len([x for x in self.api.sent if "reply" in x[1]]))
+        self.assertEqual(7, self.api.sent[-1][0])
+
+    def test_what_could_not_be_sent_was_never_said(self):
+        for _ in range(5):
+            self.say("7", reading("share_good"))
+        self.now += 3 * DAY
+        with mock.patch.object(life, "AWAKE", range(24)), contextlib.redirect_stderr(io.StringIO()):
+            self.api.trouble = OSError("down")
+            self.post.looked -= telegram.LOOK
+            self.post.round()
+            self.api.trouble = None
+            self.post.looked -= telegram.LOOK
+            self.post.round()
+        self.assertEqual([], self.api.sent)
+        self.assertEqual([], self.lya.events(kind="initiative"))
+
+    def test_waking_up_does_not_announce_practice_to_someone_silent(self):
+        grown = [("lessons", {"before": 1, "after": 0})]
+        with mock.patch.object(self.lya, "grow", lambda: iter(grown)):
+            self.post.last = {"7": -telegram.QUIET * 1e6}
+            self.post.round()
+        self.assertEqual([], self.api.sent)
+
     def test_practises_when_it_is_quiet_and_says_so(self):
         self.model.next.append(reading())
         self.write("嗨")
@@ -993,6 +1181,7 @@ class Telegram(Case):
             yield "reactions", {"before": .2, "after": .1}
             raise KeyError("x")
         self.post.last = {"7": -1e9}
+        self.post.spoke.add("7")
         with (mock.patch.object(self.lya, "reflect"), mock.patch.object(self.lya, "grow", grow),
               contextlib.redirect_stderr(io.StringIO())):
             self.post.think_back()
