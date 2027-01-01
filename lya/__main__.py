@@ -68,8 +68,10 @@ def show_state(lya):
     print("個性 " + "　".join(f"{TRAIT[t]} {x:.3f}" for t, x in mind.traits.items()))
 
 
-def show_people(lya):
+def show_people(lya, only=None):
     for person, r in present(lya).relations.items():
+        if only not in (None, person):
+            continue
         print(f"{person}（{r.messages} 則）")
         print("  " + "　".join(f"{BOND[k]} {v:.2f}" for k, v in r.values.items()))
 
@@ -150,6 +152,34 @@ def show_training(report):
               f"{report['changed_feelings']} 句的情緒會明顯不同。")
     else:
         print("證據還不夠說明真的變好，維持原來的權重。至少要有 7 次變好且沒有變差才算數。")
+
+
+def chosen(lya, person, numbers, everything=False):
+    """Which of this person's own events are meant."""
+    mine = [e["id"] for e in lya.events(person)]
+    return mine if everything else [i for i in numbers if i in mine]
+
+
+def show_forgetting(lya, person, numbers):
+    """Everything that would be lost, before it is."""
+    mine = {e["id"]: e for e in lya.events(person)}
+    for i in numbers[:20]:
+        what = mine[i].get("text") or ("（你教她的）" if mine[i]["kind"] == "lesson" else "（她的反思）")
+        print(f"[{i}] {what}")
+    gone, changed, lost = lya.plan_forgetting(numbers)
+    print(f"共 {len(numbers)} 筆，刪除後無法復原。")
+    if changed:
+        print(f"她看過這些內容後說的 {len(changed)} 句回覆也會移除。")
+    if any(e["id"] in gone and e["kind"] == "training" for e in lya.events()):
+        print("現用的權重學過這些內容，也會一併退掉，之後可以重新訓練。")
+    for text in lost:
+        print(f"  一併忘記：{text}")
+
+
+def forget(lya, numbers):
+    gone, scrubbed = lya.forget(numbers)
+    print(f"已刪除 {len(gone)} 筆，清掉 {len(scrubbed)} 則對話裡受它們影響的回覆或記憶。")
+    print("你後來自己又說過的話不會刪；要刪的話請另外指定編號。")
 
 
 def chat(lya, person):
@@ -235,25 +265,13 @@ def run(lya, args):
         else:
             show_training(lya.train())
     elif args.command == "forget":
-        mine = {e["id"]: e for e in lya.events(args.person)}
-        chosen = list(mine) if args.everything else [int(x) for x in args.rest if int(x) in mine]
-        if not chosen:
+        numbers = chosen(lya, args.person, [int(x) for x in args.rest], args.everything)
+        if not numbers:
             return print("沒有可刪除的對話。")
-        for i in chosen[:20]:
-            print(f"[{i}] {mine[i].get('text') or ('（你教她的）' if mine[i]['kind'] == 'lesson' else '（她的反思）')}")
-        gone, changed, lost = lya.plan_forgetting(chosen)
-        print(f"共 {len(chosen)} 筆，刪除後無法復原。")
-        if changed:
-            print(f"她看過這些內容後說的 {len(changed)} 句回覆也會移除。")
-        if any(e["id"] in gone and e["kind"] == "training" for e in lya.events()):
-            print("現用的權重學過這些內容，也會一併退掉，之後可以重新訓練。")
-        for text in lost:
-            print(f"  一併忘記：{text}")
+        show_forgetting(lya, args.person, numbers)
         if not args.yes and input("確定刪除？輸入 y：").strip() != "y":
             return print("沒有刪除。")
-        gone, scrubbed = lya.forget(chosen)
-        print(f"已刪除 {len(gone)} 筆，清掉 {len(scrubbed)} 則對話裡受它們影響的回覆或記憶。")
-        print("你後來自己又說過的話不會刪；要刪的話請另外指定編號。")
+        forget(lya, numbers)
 
 
 if __name__ == "__main__":

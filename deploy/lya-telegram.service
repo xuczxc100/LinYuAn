@@ -1,0 +1,21 @@
+[Unit]
+Description=LYA on Telegram
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/lya
+Environment=HOME=/root PYTHONUNBUFFERED=1
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/root/.lya/telegram.env
+ExecStart=/usr/bin/python3 -m lya.telegram
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+# The host has no working IPv6 route to Telegram.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

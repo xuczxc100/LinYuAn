@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import pathlib
 import sqlite3
 import random
 import tempfile
@@ -9,7 +10,7 @@ import unittest
 
 from unittest import mock
 
-from lya import __main__ as cli, language
+from lya import __main__ as cli, language, telegram
 from lya.life import Asleep, Lya
 from lya.mind import (ACTIONS, ACTS, DAY, HOUR, INPUTS, LET_GO, RELATION, TRAITS, TRAIT_REACH, Mind)
 
@@ -661,6 +662,75 @@ class Training(Case):
                 self.assertLessEqual(event["decision"]["expression"], .15)
         for x in self.lya.mind.emotions().values():
             self.assertTrue(0 <= x <= 1)
+
+
+class FakeApi:
+    def __init__(self):
+        self.updates, self.sent = [], []
+
+    def call(self, method, **params):
+        if method == "getUpdates":
+            new = [u for u in self.updates if u["update_id"] >= params["offset"]]
+            return new
+        if method == "sendMessage":
+            self.sent.append((params["chat_id"], params["text"]))
+
+
+class Telegram(Case):
+    def setUp(self):
+        super().setUp()
+        self.api = FakeApi()
+        self.post = self.connect()
+
+    def connect(self):
+        return telegram.Post(self.api, self.lya, {7}, pathlib.Path(self.folder))
+
+    def write(self, text, who=7, kind="private", **more):
+        body = {"text": text} if text is not None else {}
+        self.api.updates.append({"update_id": len(self.api.updates) + 1, "message": {
+            "chat": {"id": who, "type": kind}, "from": {"id": who}, **body, **more}})
+        self.api.sent.clear()
+        self.post.round()
+        return "\n".join(text for _, text in self.api.sent)
+
+    def test_talks_once_per_message_and_keeps_the_account_number_home(self):
+        self.model.next.append(reading())
+        self.assertIn("reply", self.write("嗨"))
+        self.assertEqual("", "".join(self.write(x, who=8) for x in ("嗨", "/state")))
+        self.assertEqual("", self.write("嗨", kind="group"))
+        self.assertIn("文字", self.write(None))
+        self.post = self.connect()  # restarted
+        self.api.sent.clear()
+        self.post.round()
+        self.assertEqual([], self.api.sent)
+        self.assertEqual(1, len(self.lya.events()))
+        self.assertNotIn('"7"', json.dumps(self.model.seen))
+
+    def test_commands(self):
+        self.model.next.append(reading(facts=[fact("對方養貓")]))
+        self.write("我養貓")
+        self.say("b", reading(), "別人的事")
+        for text, expected in (("/start", "/teach"), ("/why", "決定"), ("/state", "心境"),
+                               ("/memories", "養貓"), ("/relation", "信任"), ("/teach 安慰", "記下了"),
+                               ("/teach 亂教", "回應方式"), ("/train", "才夠訓練"), ("/undo", "沒有訓練過"),
+                               ("/why 2", "找不到"), ("/forget 2", "沒有可刪除"), ("/forget", "哪一次"),
+                               ("/forget 1", "/forget 1 確定")):
+            got = self.write(text)
+            self.assertIn(expected, got, text)
+            self.assertNotIn("別人", got.replace("別的事", ""))
+        self.assertEqual(3, len(self.lya.events()))
+        self.assertIn("已刪除 2 筆", self.write("/forget 1 確定"))
+        self.assertEqual(["b"], [e["person"] for e in self.lya.events()])
+
+    def test_trouble_is_told_and_counts_for_nothing(self):
+        self.model.fail = "read"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertIn("不算數", self.write("嗨"))
+        self.assertEqual([], self.lya.events())
+
+    def test_long_answers_are_split(self):
+        telegram.send(self.api, 7, "長" * 9000)
+        self.assertEqual([4000, 4000, 1000], [len(t) for _, t in self.api.sent])
 
 
 class Terminal(Case):

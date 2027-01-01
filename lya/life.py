@@ -30,6 +30,11 @@ def named(person):
     return person
 
 
+def _called(person):
+    """A name to give the language model. An account number is not one, and stays here."""
+    return {} if person.isdecimal() else {"from": person}
+
+
 class Lya:
     def __init__(self, folder=None, model=None, clock=time.time, writing=True):
         folder = Path(folder or home())
@@ -132,7 +137,7 @@ class Lya:
         strongest = sorted((e for e in due if due[e] > .08), key=lambda e: -due[e])[:4]
         relation = mind.relation(person)
         return {
-            "message": event["text"], "from": person, "recent": turns,
+            "message": event["text"], **_called(person), "recent": turns,
             "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(event["time"])),
             "decision": {"action": event["decision"]["action"],
                          "expression": event["decision"]["expression"]},
@@ -159,7 +164,7 @@ class Lya:
         fresh = fresh[-30:]
         if len(fresh) < least:
             return None
-        thoughts = language.reflect(self.model, {"person": person, "turns": [
+        thoughts = language.reflect(self.model, {**_called(person), "turns": [
             {"id": e["id"], "them": e["text"], "lya": e["reply"], "understood_as": e["reading"]["why"],
              "action": e["decision"]["action"]} for e in fresh]})
         event = {"id": self._next_id(), "time": self.clock(),
