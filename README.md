@@ -19,6 +19,7 @@ python -m lya teach 7 安慰          告訴她第 7 次對話應該先安慰（
 python -m lya teach 7 難過 0.6      告訴她那次該有多難過
 python -m lya train                 馬上訓練；--undo 退回
 python -m lya progress              看她猜你的反應猜得準不準
+python -m lya watch                 看學來的新核心會怎麼感受和選擇（不影響她）
 python -m lya initiative 關         不要她在 Telegram 主動找你（開 可以打開）
 python -m lya forget 3 5           永久刪除第 3、5 次對話
 python -m lya forget --person      永久刪除和你有關的一切
@@ -98,9 +99,16 @@ python -m lya forget --person      永久刪除和你有關的一切
 | `lya/language.py` | 語言模型的轉接與提示詞 |
 | `lya/life.py` | 事件紀錄、對話流程、追溯與刪除 |
 | `lya/telegram.py` | Telegram 入口 |
+| `lya/heart.py`、`lya/heart.json` | 學來的新核心與權重，預設關閉 |
 | `lab/` | 離線實驗，和系統本體分開 |
 
 唯一存下來的是事件，狀態每次由事件重新算出。所以每個情緒都查得到來源，刪掉事件，它對情緒、關係、個性和記憶的影響也會一起消失（之後已經做過的決定仍照原樣保留）。代價是改動核心的係數後，過去的事會被重新感受一次；事件裡的 `core` 記下當時的版本。
+
+## 學來的新核心（實驗中）
+
+現在的她，情緒強度由人寫的規則算出。另一個核心從模擬的相處裡學會：先預測對方，再由需求的預期落差產生感受，最後想像每種回應的後果來選擇。用 `LYA_CORE` 切換：`off`（預設）、`watch`（跟著計算但不影響她）、`lead`（主導）。
+
+它**還沒有通過全部檢驗，不建議切成 `lead`**。在模擬世界裡，感受的確來自經歷；換成真的對話，112 句裡只有 3 句決定不同。設計、規則和每一關的成績（包括沒過的）在 [docs/DESIGN.md](docs/DESIGN.md)，原始資料在 `results/`。
 
 ## 目前的限制
 
@@ -116,5 +124,6 @@ python -m lya forget --person      永久刪除和你有關的一切
 ## 測試
 
 ```
-python -m unittest tests.test_lya
+python -m unittest tests.test_lya tests.test_heart
+python -m unittest tests.test_lab tests.test_people tests.test_bonds    # 實驗，需要 torch
 ```
