@@ -17,7 +17,7 @@ from lya.mind import (ACTIONS, ACTS, DAY, HOUR, LET_GO, RELATION, TRAITS, TRAIT_
 def reading(act="chat", **changes):
     base = dict(act=act, novelty=.3, relevance=.8, certainty=.9, controllability=.5,
                 social_significance=.6, expectedness=.5, goal_congruence=0.0, their_feeling=0.0,
-                responsibility="circumstance", why="", look_for=[], facts=[])
+                responsibility="circumstance", why="", look_for=[], lifts=[], facts=[])
     return {**base, **changes}
 
 
@@ -310,6 +310,20 @@ class Conduct(Case):
         self.say("a", reading())
         self.assertEqual(["不要再追問我"], self.model.seen[-1]["boundaries"])
 
+    def test_a_boundary_ends_when_they_lift_it(self):
+        self.say("a", reading("boundary"), "不要提我爸")
+        self.say("a", reading("boundary"), "先不要問我問題")
+        self.say("a", reading("boundary", certainty=.1), "每句都叫我主人")
+        for i in range(8):
+            self.say("a", reading("boundary"), f"界線{i}")
+        self.say("a", reading("release", lifts=[2, 99]), "可以問了")
+        event = self.say("a", reading(novelty=.9, relevance=1.0))
+        self.assertEqual("explore", event["decision"]["action"])
+        kept = self.model.seen[-1]["boundaries"]
+        self.assertIn("不要提我爸", kept)
+        self.assertNotIn("先不要問我問題", kept)
+        self.assertNotIn("每句都叫我主人", kept)
+
     def test_wanting_to_stop_costs_nothing(self):
         self.say("a", reading("withdraw"))
         for name, x in self.lya.mind.relation("a").values.items():
@@ -392,6 +406,53 @@ class Forgetting(Case):
             self.assertNotIn("鯨魚".encode(), f.read())
         self.assertEqual({"對方今天吃麵", "對方喜歡爬山"},
                          {m.text for m in self.lya.mind.memories.values()})
+
+    def far_reply(self, words, **changes):
+        """An answer long after the first message, out of its direct context."""
+        for _ in range(8):
+            self.say("a", reading(), "嗯")
+        ask = self.model.ask
+        self.model.ask = lambda s, u, schema=None: ask(s, u, schema) if schema else words
+        event = self.say("a", reading(**changes), "然後呢")
+        self.model.ask = ask
+        return event["id"]
+
+    def reply(self, number):
+        return next(e["reply"] for e in self.lya.events() if e["id"] == number)
+
+    def test_what_others_said_does_not_shield_a_deletion(self):
+        self.say("b", reading(), "我在看鯨魚")
+        self.say("a", reading(), "密語是鯨魚")
+        far = self.far_reply("你的鯨魚")
+        self.lya.forget([2])
+        self.assertNotIn("鯨魚", self.reply(far))
+
+    def test_forgetting_follows_a_guess_that_was_built_on_it(self):
+        self.say("a", reading(), "一直想吐")
+        self.say("a", reading(facts=[fact("對方可能懷孕", "guess")]), "唉")
+        far = self.far_reply("懷孕要注意", look_for=["懷孕"], why="與懷孕有關")
+        self.lya.forget([1])
+        self.assertNotIn("懷孕", str(self.lya.events()) + self.reply(far))
+
+    def test_ordinary_words_do_not_take_other_memories_along(self):
+        self.say("a", reading(facts=[fact("對方喜歡吃拉麵")]), "我今天喜歡吃拉麵")
+        self.far_reply("好", facts=[fact("對方喜歡爬山"), fact("對方今天升職了")])
+        self.lya.forget([1])
+        self.assertEqual({"對方喜歡爬山", "對方今天升職了"},
+                         {m.text for m in self.lya.mind.memories.values()})
+
+    def test_only_what_came_later_is_cleaned(self):
+        self.say("a", reading(), "開頭")
+        early = self.far_reply("麻糬真可愛")
+        late = self.say("a", reading(), "麻糬生病")["id"]
+        self.lya.forget([late])
+        self.assertEqual("麻糬真可愛", self.reply(early))
+
+    def test_events_of_the_first_version_can_be_forgotten(self):
+        for _ in range(2):
+            self.say("a", reading())
+        self.lya.db.execute("UPDATE events SET body=json_remove(body,'$.seen')")
+        self.assertEqual(([1], [2]), self.lya.forget([1]))
 
     def test_forgotten_things_leave_the_mind_even_if_cleaning_the_file_fails(self):
         self.say("a", reading(facts=[fact("對方養貓")]))

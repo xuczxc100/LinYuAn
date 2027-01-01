@@ -106,7 +106,8 @@ class Lya:
         known = mind.recall(person, text)
         reading = language.read(self.model, {
             "message": text, "recent": turns,
-            "known": [{"id": m.id, "text": m.text, "kind": m.kind} for m in known if not m.replaced_by]})
+            "known": [{"id": m.id, "text": m.text, "kind": m.kind} for m in known if not m.replaced_by],
+            "boundaries": [{"id": i, "text": words} for i, words in mind.relation(person).boundaries]})
         event = {"id": self._next_id(), "time": now, "kind": "message", "person": person,
                  "text": text, "reading": reading, "model": self.model.name, "core": CORE}
         recalled = mind.recall(person, " ".join([text, *reading["look_for"]]))
@@ -190,39 +191,42 @@ class Lya:
 
     # ---- forgetting ------------------------------------------------------------
 
-    def forget(self, numbers):
-        """Delete events for good, with their effects and what was said because of them.
+    def plan_forgetting(self, numbers):
+        """What deleting these events takes with it: (deleted ids, changed events, lost memories).
 
-        Anything LYA wrote while seeing a deleted event is removed. Further down the
-        conversation, whatever still shares its particular wording is removed too.
-        What people themselves said again later is theirs and stays.
+        Everything LYA concluded or said while seeing a deleted event goes. Further down
+        the conversation, so does whatever still shares its particular words. What people
+        themselves said again stays. When in doubt this removes too much, not too little.
         """
         numbers = set(numbers)
-        events = self.events()
-        doomed = [e for e in events if e["id"] in numbers]
-        if not doomed:
-            return [], []
-        first = {}
-        for e in doomed:
-            first.setdefault(e["person"], e["id"])
-        later = [e for e in events if e["id"] not in numbers and e["id"] > first.get(e["person"], e["id"])]
-        after = {e["id"] for e in later}
-        # Words known before, or that people typed in messages that stay, give nothing away.
-        ordinary = set().union(*(
-            bigrams(e.get("text", "")) if e["id"] in after else _wording(e)
-            for e in events if e["id"] not in numbers))
-        telling = {p: set().union(*(_wording(e) for e in doomed if e["person"] == p)) - ordinary
-                   for p in first}
-        gone, changed = set(numbers & {e["id"] for e in events}), []
-        for event in later:
-            direct = bool(gone & (set(event["context"]) | {int(m.split(".")[0]) for m in event["seen"]}))
-            telltale = telling[event["person"]]
-            if event["kind"] == "reflection":
-                if direct or any(bigrams(t["text"]) & telltale for t in event["reading"]["thoughts"]):
-                    gone.add(event["id"])
+        gone, cleared, changed, lost = set(), set(), [], []
+        known, telltale = {}, {}  # word pairs, kept apart for each person
+        for event in self.events():
+            person, number = event["person"], event["id"]
+            mine, marks = known.setdefault(person, set()), telltale.setdefault(person, set())
+            seen = event.get("seen", event.get("recalled", ()))
+            direct = bool(gone & set(event["context"])
+                          or any(m in cleared or int(m.split(".")[0]) in gone for m in seen))
+            thoughts = [t["text"] for t in event["reading"].get("thoughts", ())]
+            if (number in numbers or event["kind"] == "reflection"
+                    and (direct or any(bigrams(t) & marks for t in thoughts))):
+                gone.add(number)
+                marks |= _wording(event) - mine - COMMON
                 continue
-            if _scrub(event, direct, telltale):
-                changed.append(event)
+            if event["kind"] == "message":
+                emptied = _scrub(event, direct, marks)
+                if emptied is not None:
+                    changed.append(event)
+                    cleared |= {f"{number}.{i}" for i, _ in emptied}
+                    lost += [text for _, text in emptied]
+            mine |= _wording(event)
+        return sorted(gone), changed, lost
+
+    def forget(self, numbers):
+        """Delete events for good, with their effects and what was said because of them."""
+        gone, changed, _ = self.plan_forgetting(numbers)
+        if not gone:
+            return [], []
         self.db.execute("BEGIN IMMEDIATE")
         try:
             self.db.executemany("DELETE FROM events WHERE id=?", [(i,) for i in gone])
@@ -234,13 +238,18 @@ class Lya:
             raise
         self.mind = self.relive()
         self.db.execute("VACUUM")
-        return sorted(gone), [e["id"] for e in changed]
+        return gone, [e["id"] for e in changed]
 
     def forget_person(self, person):
         return self.forget(e["id"] for e in self.events(named(person)))
 
 
 REMOVED = "（引用過已刪除的內容，已移除）"
+# Word pairs so usual that sharing one says nothing.
+COMMON = set().union(*map(bigrams, """我們 你們 他們 自己 今天 明天 昨天 現在 最近 以前 之前 之後 時候 有時 每天
+    喜歡 討厭 覺得 想要 不想 不要 不是 不會 不能 沒有 還有 可以 可能 應該 需要 知道 因為 所以 但是 如果 雖然 而且 或是
+    什麼 怎麼 為什麼 這個 那個 這樣 那樣 一個 一下 一點 有點 很多 非常 真的 已經 還是 就是 都是 也是 只是 開始 剛剛
+    我在 我是 我的 我有 我想 我要 你的 你是 在做 事情 東西 名字 名叫 希望 計畫 打算""".split()))
 
 
 def _body(event):
@@ -249,24 +258,29 @@ def _body(event):
 
 
 def _wording(event):
-    """Word pairs in everything one event holds."""
+    """Word pairs in what a person said and what was noted or concluded from it."""
     reading = event["reading"]
-    texts = [event.get("text", ""), event.get("reply", ""), reading.get("why", ""),
-             *reading.get("look_for", ()), *(f["text"] for f in reading.get("facts", ())),
+    texts = [event.get("text", ""), *(f["text"] for f in reading.get("facts", ())),
              *(t["text"] for t in reading.get("thoughts", ()))]
     return set().union(*(bigrams(part) for text in texts for part in text.split("對方")))
 
 
-def _scrub(event, direct, telltale):
-    """Remove from a later event what came, or may have come, from a deleted one."""
+def _scrub(event, direct, marks):
+    """Remove from a later event what came from a deleted one.
+
+    Returns the (position, text) of emptied memories, or None if nothing changed.
+    """
     before, reading = _body(event), event["reading"]
-    if direct or bigrams(event["reply"]) & telltale:
+    marks = marks - bigrams(event["text"])  # their own words in this message explain themselves
+    if direct or bigrams(event["reply"]) & marks:
         event["reply"] = REMOVED
-    if direct or bigrams(reading["why"]) & telltale:
+    if direct or bigrams(reading["why"]) & marks:
         reading["why"] = ""
-    reading["look_for"] = [w for w in reading["look_for"] if not direct and not bigrams(w) & telltale]
-    for fact in reading["facts"]:
+    reading["look_for"] = [w for w in reading["look_for"] if not direct and not bigrams(w) & marks]
+    emptied = []
+    for i, fact in enumerate(reading["facts"]):
         # Emptied, not dropped: the position of a fact is part of its memory's id.
-        if (direct and fact["kind"] == "guess") or bigrams(fact["text"]) & telltale:
+        if fact["text"] and (direct and fact["kind"] == "guess" or bigrams(fact["text"]) & marks):
+            emptied.append((i, fact["text"]))
             fact["text"] = ""
-    return _body(event) != before
+    return emptied if _body(event) != before else None

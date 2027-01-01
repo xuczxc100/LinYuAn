@@ -91,6 +91,7 @@ ACTS = {
                    "trust": -.3}, traits={"assertiveness": 1, "sensitivity": -1}),
     "withdraw": Act({"respect_boundary": 1.0}),
     "boundary": Act({"respect_boundary": 1.0}, {"understanding": .4}, -0.3),
+    "release": Act({"answer": .7, "share_feeling": .3}, {"trust": .2}),
     "promise": Act({"answer": .6, "share_feeling": .3}, {"trust": .1}),
     "promise_kept": Act({"answer": .5, "celebrate": .4},
                         {"trust": .9, "predictability": .5, "respect": .4}, traits={"agreeableness": 1}),
@@ -190,6 +191,8 @@ class Mind:
                 f.since -= self.time - now
             for relation in self.relations.values():
                 relation.hold_back_until -= self.time - now
+            for m in self.memories.values():
+                m.time = min(m.time, now)
             self.spent = {what: [(t - self.time + now, x) for t, x in past]
                           for what, past in self.spent.items()}
         self.time = now
@@ -265,8 +268,11 @@ class Mind:
         self._remember(event, max(felt.values(), default=0.0))
         if reading["act"] in HOLD_BACK and sure >= .4:
             relation.hold_back_until = max(relation.hold_back_until, self.time + HOLD_BACK[reading["act"]])
-        if reading["act"] == "boundary":
-            relation.boundaries = [*relation.boundaries, (event["id"], event["text"][:200])][-5:]
+        if reading["act"] == "boundary" and sure >= .4:
+            relation.boundaries = [*relation.boundaries, (event["id"], event["text"][:200])]
+        if reading["act"] == "release":
+            relation.hold_back_until = 0.0
+            relation.boundaries = [b for b in relation.boundaries if b[0] not in reading.get("lifts", ())]
         relation.messages += 1
         relation.last_time = self.time
         return {"felt": felt, "relation": moved, "traits": grown, "surprise": surprise}
@@ -337,7 +343,9 @@ class Mind:
     def _remember(self, event, emotion):
         reading, person = event["reading"], event["person"]
         for i, fact in enumerate(reading["facts"]):
-            if not fact["text"]:  # forgotten
+            if not fact["text"]:  # forgotten, but what it made outdated stays outdated
+                if fact.get("replaces") in self.memories:
+                    self.memories[fact["replaces"]].replaced_by = f"{event['id']}.{i}"
                 continue
             new = Memory(f"{event['id']}.{i}", event["id"], person, fact["kind"], fact["text"],
                          fact["importance"], emotion, fact["confidence"], self.time, [event["id"]])
@@ -362,7 +370,7 @@ class Mind:
     # ---- remembering -------------------------------------------------------
 
     def recall(self, person, text, limit=8):
-        """This person's memories only, best first."""
+        """This person's memories only, best first: what fits the words, and a few that matter."""
         mine = [m for m in self.memories.values() if m.person == person]
         if not mine:
             return []
@@ -382,7 +390,9 @@ class Mind:
                      + .15 * 0.5 ** (age / (30 * DAY)) + .10 * min(1.0, m.used / 5))
             return value * (.5 if m.replaced_by else 1.0)
 
-        return sorted(mine, key=lambda m: (-score(m), m.id))[:limit]
+        ranked = sorted(mine, key=lambda m: (-score(m), m.id))
+        fitting = [m for m in ranked if found[m.id]]
+        return [*fitting, *[m for m in ranked if not found[m.id]][:2]][:limit]
 
     # ---- deciding ----------------------------------------------------------
 

@@ -76,6 +76,9 @@ def show_memories(lya, person):
         print(f"[{m.event}] {KIND[m.kind]}・把握 {m.confidence:.1f}　{m.text}{old}")
     if not found:
         print("還沒有關於你的記憶。")
+    relation = lya.mind.relations.get(person)
+    for event, words in relation.boundaries if relation else ():
+        print(f"[{event}] 你設的界線　{words}")
 
 
 def show_why(lya, number, person):
@@ -121,6 +124,8 @@ def chat(lya, person):
         elif text:
             try:
                 print(f"LYA：{lya.hear(person, text)['reply']}\n")
+            except KeyboardInterrupt:
+                print("（取消，這句不算數）\n")
             except (LanguageError, ValueError, sqlite3.Error, OSError) as error:
                 print(f"（沒有成功，這句不算數：{error}）\n")
     try:
@@ -177,7 +182,12 @@ def run(lya, args):
             return print("沒有可刪除的對話。")
         for i in chosen[:20]:
             print(f"[{i}] {mine[i].get('text', '（她的反思）')}")
+        _, changed, lost = lya.plan_forgetting(chosen)
         print(f"共 {len(chosen)} 筆，刪除後無法復原。")
+        if changed:
+            print(f"她看過這些內容後說的 {len(changed)} 句回覆也會移除。")
+        for text in lost:
+            print(f"  一併忘記：{text}")
         if not args.yes and input("確定刪除？輸入 y：").strip() != "y":
             return print("沒有刪除。")
         gone, scrubbed = lya.forget(chosen)
