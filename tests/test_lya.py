@@ -1,9 +1,15 @@
+import contextlib
+import io
 import json
+import os
+import sqlite3
 import random
 import tempfile
 import unittest
 
-from lya import language
+from unittest import mock
+
+from lya import __main__ as cli, language
 from lya.life import Asleep, Lya
 from lya.mind import (ACTIONS, ACTS, DAY, HOUR, LET_GO, RELATION, TRAITS, TRAIT_REACH, Mind)
 
@@ -102,7 +108,62 @@ class Continuity(Case):
             self.assertEqual(1, len(self.lya.events()))
 
 
+    def test_reply_must_say_something(self):
+        ask = self.model.ask
+        self.model.ask = lambda s, u, schema=None: ask(s, u, schema) if schema else " \n"
+        with self.assertRaises(language.LanguageError):
+            self.say("a", PRAISE)
+        self.assertEqual([], self.lya.events())
+
+    def test_random_lives_replay_exactly(self):
+        for seed in range(6):
+            rng = random.Random(seed)
+            for _ in range(25):
+                person = rng.choice("abc")
+                self.now += rng.choice([1, 60, HOUR, 3 * DAY, -HOUR])
+                step = rng.random()
+                if step < .8:
+                    facts = [fact("對方" + rng.choice("甲乙丙丁") * 2)] if rng.random() < .5 else []
+                    self.say(person, reading(rng.choice(list(ACTS)), goal_congruence=rng.uniform(-1, 1),
+                                             certainty=rng.random(), facts=facts), rng.choice("甲乙丙丁") * 2)
+                elif step < .9 and self.lya.events():
+                    self.lya.forget([rng.choice(self.lya.events())["id"]])
+                else:
+                    cli.present(self.lya)
+            self.assertSame(self.lya.relive(), self.lya.mind)
+
+    def assertSame(self, a, b):
+        def flat(x):
+            if isinstance(x, dict):
+                return [y for k in sorted(x, key=str) for y in [str(k), *flat(x[k])]]
+            if isinstance(x, (list, tuple)):
+                return [y for item in x for y in flat(item)]
+            if hasattr(x, "__dict__"):
+                return flat(vars(x))
+            return [round(x, 9) if isinstance(x, float) else x]
+        self.assertEqual(flat(a), flat(b))
+
+
 class Feelings(Case):
+    def test_someone_enjoying_an_insult_gives_no_joy(self):
+        self.say("a", {**INSULT, "their_feeling": .9})
+        self.assertEqual(0, self.lya.mind.emotions()["joy"])
+
+    def test_many_mild_moments_do_not_fill_a_feeling(self):
+        for _ in range(30):
+            self.say("a", reading(novelty=.4))
+        self.assertLess(max(self.lya.mind.emotions().values()), .7)
+
+    def test_a_corrected_clock_does_not_freeze_time(self):
+        self.now += 3650 * DAY
+        self.say("a", INSULT)
+        self.now -= 3650 * DAY
+        self.say("a", reading())
+        anger = self.lya.mind.emotions()["anger"]
+        self.assertGreater(anger, .2)
+        self.now += DAY
+        self.assertLess(cli.present(self.lya).emotions()["anger"], anger / 50)
+
     def test_feelings_fade_with_real_time_and_not_with_the_next_sentence(self):
         self.say("a", INSULT)
         anger = self.lya.mind.emotions()["anger"]
@@ -161,8 +222,18 @@ class People(Case):
     def test_anger_at_one_person_is_not_blamed_on_another(self):
         self.say("a", INSULT)
         self.say("b", reading())
-        feelings = {f["feeling"]: f["about_them"] for f in self.model.seen[-1]["feelings"]}
-        self.assertEqual(0, feelings["anger"])
+        self.assertNotIn("anger", str(self.model.seen[-1]["feelings"]))
+
+    def test_an_empty_name_is_never_everyone(self):
+        self.say("a", reading())
+        for call in (lambda: self.lya.reflect(" ", 1), lambda: self.lya.forget_person(""),
+                     lambda: self.lya.hear("", "x")):
+            with self.assertRaises(ValueError):
+                call()
+        self.assertEqual([], self.lya.events(""))
+        self.assertEqual(1, len(self.lya.events()))
+        self.lya.forget_person(" a ")
+        self.assertEqual([], self.lya.events())
 
     def test_silence_is_not_evidence(self):
         self.say("a", PRAISE)
@@ -183,6 +254,7 @@ class People(Case):
     def test_flood_of_praise_buys_little_trust_and_no_new_character(self):
         for _ in range(200):
             self.say("a", reading("thanks", goal_congruence=1.0, certainty=1.0))
+            self.now += 60  # crosses midnight, still within one day
         self.assertLessEqual(self.lya.mind.relation("a").values["trust"], RELATION["trust"] + .151)
         for name, x in self.lya.mind.traits.items():
             self.assertLessEqual(abs(x - TRAITS[name]), .0041)
@@ -228,6 +300,21 @@ class Conduct(Case):
         self.assertGreater(self.lya.mind.emotions()["disappointment"], .4)
         self.assertLessEqual(event["decision"]["expression"], .15)
 
+    def test_a_boundary_outlasts_the_sentence(self):
+        self.say("a", reading("boundary"), "不要再追問我")
+        curious = reading(novelty=.9, relevance=1.0)
+        self.assertEqual("explore", self.say("b", curious)["decision"]["action"])
+        self.assertEqual("answer", self.say("a", curious)["decision"]["action"])
+        self.assertEqual(["不要再追問我"], self.model.seen[-1]["boundaries"])
+        self.now += 30 * DAY
+        self.say("a", reading())
+        self.assertEqual(["不要再追問我"], self.model.seen[-1]["boundaries"])
+
+    def test_wanting_to_stop_costs_nothing(self):
+        self.say("a", reading("withdraw"))
+        for name, x in self.lya.mind.relation("a").values.items():
+            self.assertTrue(x <= RELATION[name] if name == "conflict" else x >= RELATION[name], name)
+
     def test_unclear_message_is_asked_about(self):
         self.assertEqual("clarify", self.say("a", reading(certainty=.1))["decision"]["action"])
 
@@ -237,7 +324,7 @@ class Conduct(Case):
         self.assertEqual((-1, 1), (event["reading"]["goal_congruence"], event["reading"]["relevance"]))
         self.assertNotIn("trust", event["reading"])
         self.assertEqual("guess", self.lya.mind.memories["1.0"].kind)
-        for bad in (reading("obey"), reading(relevance=float("nan")), reading(certainty="1"), {}):
+        for bad in (reading(facts=[fact(None)]), reading("obey"), reading(relevance=float("nan")), reading(certainty="1"), {}):
             with self.assertRaises(language.LanguageError):
                 self.say("a", bad)
 
@@ -259,6 +346,11 @@ class Remembering(Case):
         self.assertEqual("2.0", self.lya.mind.memories["1.0"].replaced_by)
         kinds = {m["text"]: m["kind"] for m in self.model.seen[-1]["memories"]}
         self.assertEqual("changed", kinds["對方住竹北"])
+
+    def test_a_guess_cannot_replace_what_was_said(self):
+        self.say("a", reading(facts=[fact("對方住竹北")]))
+        self.say("a", reading(facts=[fact("對方可能搬家", "guess", replaces="1.0")]), "竹北")
+        self.assertIsNone(self.lya.mind.memories["1.0"].replaced_by)
 
     def test_reflection_stays_a_guess_with_sources(self):
         self.say("a", reading())
@@ -287,12 +379,74 @@ class Forgetting(Case):
         self.assertEqual(4, self.lya.events()[-1]["id"])
         self.assertEqual(5, self.say("a", reading())["id"])
 
+    def test_forgetting_reaches_everything_that_came_of_it(self):
+        self.say("a", reading(facts=[fact("對方的密語是鯨魚")]), "密語是鯨魚")
+        self.say("a", reading(facts=[fact("對方不想讓人知道鯨魚"), fact("對方今天吃麵")]), "今天吃麵")
+        for i in range(8):
+            self.say("a", reading(facts=[fact("對方喜歡爬山")] if i == 0 else []), "爬山")
+        ask = self.model.ask
+        self.model.ask = lambda s, u, schema=None: ask(s, u, schema) if schema else "是鯨魚啊"
+        self.say("a", reading(why="可能指鯨魚"), "嗯")
+        self.lya.forget([1])
+        with open(self.folder + "/life.db", "rb") as f:
+            self.assertNotIn("鯨魚".encode(), f.read())
+        self.assertEqual({"對方今天吃麵", "對方喜歡爬山"},
+                         {m.text for m in self.lya.mind.memories.values()})
+
+    def test_forgotten_things_leave_the_mind_even_if_cleaning_the_file_fails(self):
+        self.say("a", reading(facts=[fact("對方養貓")]))
+        real = self.lya.db
+
+        class Full:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def execute(self, sql, *args):
+                if sql == "VACUUM":
+                    raise sqlite3.OperationalError("disk is full")
+                return real.execute(sql, *args)
+        self.lya.db = Full()
+        with self.assertRaises(sqlite3.OperationalError):
+            self.lya.forget([1])
+        self.assertEqual({}, self.lya.mind.memories)
+
     def test_forgetting_a_person_leaves_others(self):
         self.say("a", INSULT)
         self.say("b", PRAISE)
         self.lya.forget_person("a")
         self.assertEqual(["b"], list(self.lya.mind.relations))
         self.assertEqual(0, self.lya.mind.emotions()["anger"])
+
+
+class Terminal(Case):
+    def run_cli(self, *args, typed=""):
+        self.lya.close()
+        out = io.StringIO()
+        with (mock.patch.dict(os.environ, LYA_HOME=self.folder), mock.patch("sys.argv", ["lya", *args]),
+              mock.patch.object(cli, "ClaudeCLI", lambda name: self.model),
+              mock.patch("sys.stdin", io.StringIO(typed)), contextlib.redirect_stdout(out)):
+            cli.main()
+        return out.getvalue()
+
+    def test_every_view_works(self):
+        self.say("a", reading(facts=[fact("對方養貓")]), "我養貓")
+        self.assertIn("養貓", self.run_cli("memories", "--as", "a"))
+        self.assertIn("決定", self.run_cli("why", "--as", "a"))
+        self.assertIn("找不到", self.run_cli("why", "1", "--as", "b"))
+        self.assertIn("心境", self.run_cli("state"))
+        self.assertIn("信任", self.run_cli("people"))
+        self.model.next.append(reading())
+        self.assertIn("LYA：reply", self.run_cli("chat", "--as", "a", typed="嗨\n/why\n/quit\n"))
+
+    def test_mistakes_end_with_a_message_and_delete_nothing(self):
+        self.say("a", reading())
+        for args in (["forget", "--person", "--as", "", "--yes"], ["forget", "1", "--as", "a"],
+                     ["forget", "--person", "1", "--as", "a", "--yes"], ["say", " ", "--as", "a"],
+                     ["why", "²"]):
+            with self.assertRaises(SystemExit) as stop, contextlib.redirect_stderr(io.StringIO()):
+                self.run_cli(*args)
+            self.assertNotEqual(0, stop.exception.code)
+        self.assertEqual(1, len(self.wake().events()))
 
 
 if __name__ == "__main__":

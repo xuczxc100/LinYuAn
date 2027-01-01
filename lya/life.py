@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from . import language
-from .mind import Mind
+from .mind import CORE, Mind, bigrams
 
 RECENT = 6  # earlier exchanges shown to the language model
 
@@ -20,6 +20,14 @@ def home():
 
 class Asleep(RuntimeError):
     pass
+
+
+def named(person):
+    """Who is meant. An empty name must never come to mean everyone."""
+    person = language.clean(person)
+    if not person:
+        raise ValueError("需要說話的人")
+    return person
 
 
 class Lya:
@@ -59,7 +67,7 @@ class Lya:
     # ---- the record ----------------------------------------------------------
 
     def events(self, person=None, last=None):
-        where, args = ("WHERE person=?", [person]) if person else ("", [])
+        where, args = ("WHERE person=?", [person]) if person is not None else ("", [])
         limit = f"LIMIT {int(last)}" if last else ""
         rows = self.db.execute(
             f"SELECT id,time,kind,person,body FROM events {where} ORDER BY id DESC {limit}", args)
@@ -67,10 +75,9 @@ class Lya:
                 for i, t, k, p, b in reversed(rows.fetchall())]
 
     def _write(self, event):
-        body = {k: v for k, v in event.items() if k not in ("id", "time", "kind", "person")}
         self.db.execute("INSERT INTO events(id,time,kind,person,body) VALUES(?,?,?,?,?)",
                         (event["id"], event["time"], event["kind"], event["person"],
-                         json.dumps(body, ensure_ascii=False)))
+                         _body(event)))
 
     def _next_id(self):
         row = self.db.execute("SELECT seq FROM sqlite_sequence WHERE name='events'").fetchone()
@@ -88,22 +95,24 @@ class Lya:
 
     def hear(self, person, text):
         """Take in a message and answer it. If the language model fails, nothing happened."""
-        person, text = person.strip(), text.strip()
-        if not person or not text:
-            raise ValueError("需要說話的人和內容")
-        now = max(self.clock(), self.mind.time or 0.0)
+        person, text = named(person), language.clean(text)
+        if not text:
+            raise ValueError("需要說話的內容")
+        now = self.clock()
         mind = copy.deepcopy(self.mind)
         mind.pass_time(now)
         recent = [e for e in self.events(person, 2 * RECENT) if e["kind"] == "message"][-RECENT:]
-        turns = [{"them": e["text"], "lya": e["reply"]} for e in recent]
+        turns = [{"them": e["text"], "lya": "" if e["reply"] == REMOVED else e["reply"]} for e in recent]
         known = mind.recall(person, text)
         reading = language.read(self.model, {
             "message": text, "recent": turns,
             "known": [{"id": m.id, "text": m.text, "kind": m.kind} for m in known if not m.replaced_by]})
         event = {"id": self._next_id(), "time": now, "kind": "message", "person": person,
-                 "text": text, "reading": reading, "model": self.model.name}
+                 "text": text, "reading": reading, "model": self.model.name, "core": CORE}
         recalled = mind.recall(person, " ".join([text, *reading["look_for"]]))
         event["recalled"] = [m.id for m in recalled]
+        # Everything the language model saw, so that forgetting can find what came of it.
+        event["seen"] = sorted({m.id for m in [*known, *recalled]})
         event["context"] = [e["id"] for e in recent]
         mind.feel(event)
         event["decision"] = mind.decide(event)
@@ -115,16 +124,16 @@ class Lya:
 
     def _state(self, mind, event, recalled, turns):
         person = event["person"]
-        now, due = mind.emotions(), mind.emotions(person)
-        strongest = sorted((e for e in now if now[e] > .08), key=lambda e: -now[e])[:4]
+        due = mind.emotions(person)
+        strongest = sorted((e for e in due if due[e] > .08), key=lambda e: -due[e])[:4]
         relation = mind.relation(person)
         return {
             "message": event["text"], "from": person, "recent": turns,
             "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(event["time"])),
             "decision": {"action": event["decision"]["action"],
                          "expression": event["decision"]["expression"]},
-            "feelings": [{"feeling": e, "strength": round(now[e], 2),
-                          "about_them": round(due[e] / now[e], 2)} for e in strongest],
+            "feelings": [{"feeling": e, "strength": round(due[e], 2)} for e in strongest],
+            "boundaries": [words for _, words in relation.boundaries],
             "mood": round(mind.mood, 2),
             "relation": {k: round(v, 2) for k, v in relation.values.items()},
             "character": {k: round(v, 2) for k, v in mind.traits.items()},
@@ -136,6 +145,7 @@ class Lya:
 
     def reflect(self, person, least=6):
         """Think back over what has not been thought about yet."""
+        person = named(person)
         fresh = []
         for event in self.events(person):
             fresh = [] if event["kind"] == "reflection" else [*fresh, event]
@@ -145,9 +155,10 @@ class Lya:
         thoughts = language.reflect(self.model, {"person": person, "turns": [
             {"id": e["id"], "them": e["text"], "lya": e["reply"], "understood_as": e["reading"]["why"],
              "action": e["decision"]["action"]} for e in fresh]})
-        event = {"id": self._next_id(), "time": max(self.clock(), self.mind.time or 0.0),
+        event = {"id": self._next_id(), "time": self.clock(),
                  "kind": "reflection", "person": person, "reading": {"thoughts": thoughts},
-                 "context": [e["id"] for e in fresh], "recalled": [], "model": self.model.name}
+                 "context": [e["id"] for e in fresh], "recalled": [], "seen": [], "model": self.model.name,
+                 "core": CORE}
         mind = copy.deepcopy(self.mind)
         mind.live(event)
         self._write(event)
@@ -164,6 +175,7 @@ class Lya:
             if event["kind"] != "message" or (number and event["id"] != number):
                 mind.live(event)
                 continue
+            mind.pass_time(event["time"])
             before = mind.emotions() if mind.time else dict.fromkeys(mind.emotions(), 0.0)
             changed = mind.live(event)
             now = mind.emotions()
@@ -179,33 +191,82 @@ class Lya:
     # ---- forgetting ------------------------------------------------------------
 
     def forget(self, numbers):
-        """Delete events for good, with every memory, feeling and reply that used them."""
+        """Delete events for good, with their effects and what was said because of them.
+
+        Anything LYA wrote while seeing a deleted event is removed. Further down the
+        conversation, whatever still shares its particular wording is removed too.
+        What people themselves said again later is theirs and stays.
+        """
         numbers = set(numbers)
-        gone, scrubbed = [], []
+        events = self.events()
+        doomed = [e for e in events if e["id"] in numbers]
+        if not doomed:
+            return [], []
+        first = {}
+        for e in doomed:
+            first.setdefault(e["person"], e["id"])
+        later = [e for e in events if e["id"] not in numbers and e["id"] > first.get(e["person"], e["id"])]
+        after = {e["id"] for e in later}
+        # Words known before, or that people typed in messages that stay, give nothing away.
+        ordinary = set().union(*(
+            bigrams(e.get("text", "")) if e["id"] in after else _wording(e)
+            for e in events if e["id"] not in numbers))
+        telling = {p: set().union(*(_wording(e) for e in doomed if e["person"] == p)) - ordinary
+                   for p in first}
+        gone, changed = set(numbers & {e["id"] for e in events}), []
+        for event in later:
+            direct = bool(gone & (set(event["context"]) | {int(m.split(".")[0]) for m in event["seen"]}))
+            telltale = telling[event["person"]]
+            if event["kind"] == "reflection":
+                if direct or any(bigrams(t["text"]) & telltale for t in event["reading"]["thoughts"]):
+                    gone.add(event["id"])
+                continue
+            if _scrub(event, direct, telltale):
+                changed.append(event)
         self.db.execute("BEGIN IMMEDIATE")
         try:
-            for event in self.events():
-                uses = numbers & (set(event.get("context", ()))
-                                  | {int(m.split(".")[0]) for m in event.get("recalled", ())})
-                if event["id"] in numbers or (uses and event["kind"] == "reflection"):
-                    self.db.execute("DELETE FROM events WHERE id=?", (event["id"],))
-                    gone.append(event["id"])
-                    numbers.add(event["id"])
-                elif uses:
-                    event["reply"] = "（這句回覆引用過已刪除的內容，一併移除）"
-                    event["reading"]["why"] = ""
-                    event["reading"]["look_for"] = []
-                    body = {k: v for k, v in event.items() if k not in ("id", "time", "kind", "person")}
-                    self.db.execute("UPDATE events SET body=? WHERE id=?",
-                                    (json.dumps(body, ensure_ascii=False), event["id"]))
-                    scrubbed.append(event["id"])
+            self.db.executemany("DELETE FROM events WHERE id=?", [(i,) for i in gone])
+            self.db.executemany("UPDATE events SET body=? WHERE id=?",
+                                [(_body(e), e["id"]) for e in changed])
             self.db.execute("COMMIT")
         except BaseException:
             self.db.execute("ROLLBACK")
             raise
-        self.db.execute("VACUUM")
         self.mind = self.relive()
-        return gone, scrubbed
+        self.db.execute("VACUUM")
+        return sorted(gone), [e["id"] for e in changed]
 
     def forget_person(self, person):
-        return self.forget(e["id"] for e in self.events(person))
+        return self.forget(e["id"] for e in self.events(named(person)))
+
+
+REMOVED = "（引用過已刪除的內容，已移除）"
+
+
+def _body(event):
+    return json.dumps({k: v for k, v in event.items() if k not in ("id", "time", "kind", "person")},
+                      ensure_ascii=False)
+
+
+def _wording(event):
+    """Word pairs in everything one event holds."""
+    reading = event["reading"]
+    texts = [event.get("text", ""), event.get("reply", ""), reading.get("why", ""),
+             *reading.get("look_for", ()), *(f["text"] for f in reading.get("facts", ())),
+             *(t["text"] for t in reading.get("thoughts", ()))]
+    return set().union(*(bigrams(part) for text in texts for part in text.split("對方")))
+
+
+def _scrub(event, direct, telltale):
+    """Remove from a later event what came, or may have come, from a deleted one."""
+    before, reading = _body(event), event["reading"]
+    if direct or bigrams(event["reply"]) & telltale:
+        event["reply"] = REMOVED
+    if direct or bigrams(reading["why"]) & telltale:
+        reading["why"] = ""
+    reading["look_for"] = [w for w in reading["look_for"] if not direct and not bigrams(w) & telltale]
+    for fact in reading["facts"]:
+        # Emptied, not dropped: the position of a fact is part of its memory's id.
+        if (direct and fact["kind"] == "guess") or bigrams(fact["text"]) & telltale:
+            fact["text"] = ""
+    return _body(event) != before

@@ -11,11 +11,13 @@
 """
 
 import argparse
+import copy
 import getpass
+import sqlite3
 import sys
 
 from .language import ClaudeCLI, LanguageError
-from .life import Asleep, Lya
+from .life import Asleep, Lya, named
 
 FEELING = {"joy": "開心", "sadness": "難過", "anger": "生氣", "fear": "害怕", "surprise": "驚訝",
            "disgust": "反感", "curiosity": "好奇", "affection": "喜愛", "disappointment": "失望",
@@ -38,11 +40,18 @@ def bar(x, width=20):
     return "█" * round(x * width) + "·" * (width - round(x * width))
 
 
+def present(lya):
+    """Her mind as of now. A copy, because looking must not change her."""
+    mind = copy.deepcopy(lya.mind)
+    if mind.time is not None:
+        mind.pass_time(lya.clock())
+    return mind
+
+
 def show_state(lya):
-    mind = lya.mind
+    mind = present(lya)
     if mind.time is None:
         return print("她還沒有任何經歷。")
-    mind.pass_time(lya.clock())
     now = {e: x for e, x in mind.emotions().items() if x > .03}
     print("情緒")
     for e, x in sorted(now.items(), key=lambda p: -p[1]):
@@ -55,9 +64,7 @@ def show_state(lya):
 
 
 def show_people(lya):
-    if lya.mind.time is not None:
-        lya.mind.pass_time(lya.clock())
-    for person, r in lya.mind.relations.items():
+    for person, r in present(lya).relations.items():
         print(f"{person}（{r.messages} 則）")
         print("  " + "　".join(f"{BOND[k]} {v:.2f}" for k, v in r.values.items()))
 
@@ -114,11 +121,11 @@ def chat(lya, person):
         elif text:
             try:
                 print(f"LYA：{lya.hear(person, text)['reply']}\n")
-            except LanguageError as error:
-                print(f"（語言模型沒有回應，這句不算數：{error}）\n")
+            except (LanguageError, ValueError, sqlite3.Error, OSError) as error:
+                print(f"（沒有成功，這句不算數：{error}）\n")
     try:
         lya.reflect(person)
-    except LanguageError:
+    except (LanguageError, sqlite3.Error, OSError):
         pass  # she will think back next time
 
 
@@ -133,14 +140,17 @@ def main():
     parser.add_argument("--person", dest="everything", action="store_true", help="forget：刪除這個人的一切")
     parser.add_argument("--yes", action="store_true", help="forget：不再詢問")
     args = parser.parse_args()
-    if args.command in ("why", "forget") and not all(x.isdigit() for x in args.rest):
+    if args.command in ("why", "forget") and not all(x.isdecimal() for x in args.rest):
         parser.error("編號要是數字")
+    if args.everything and args.rest:
+        parser.error("--person 會刪除全部，不能同時指定編號")
     writing = args.command in ("chat", "say", "reflect", "forget")
     try:
+        args.person = named(args.person)
         with Lya(model=ClaudeCLI(args.model), writing=writing) as lya:
             run(lya, args)
-    except (Asleep, LanguageError) as error:
-        sys.exit(str(error))
+    except (Asleep, LanguageError, ValueError, EOFError, sqlite3.Error, OSError) as error:
+        sys.exit(f"沒有成功：{error}")
 
 
 def run(lya, args):
@@ -171,7 +181,8 @@ def run(lya, args):
         if not args.yes and input("確定刪除？輸入 y：").strip() != "y":
             return print("沒有刪除。")
         gone, scrubbed = lya.forget(chosen)
-        print(f"已刪除 {len(gone)} 筆，移除 {len(scrubbed)} 句引用過它們的回覆。")
+        print(f"已刪除 {len(gone)} 筆，清掉 {len(scrubbed)} 則對話裡受它們影響的回覆或記憶。")
+        print("你後來自己又說過的話不會刪；要刪的話請另外指定編號。")
 
 
 if __name__ == "__main__":
