@@ -1,0 +1,10 @@
+{"mind": "pairs", "seed": 90, "updates": 2000, "rate": 0.003, "dev": true, "parameters": 8760, "miss": 2.57132, "seconds": 81.6}
+{"mind": "gru", "seed": 90, "updates": 2000, "rate": 0.01, "dev": true, "parameters": 6360, "miss": 2.52947, "seconds": 91.7}
+{"mind": "gru", "seed": 90, "updates": 2000, "rate": 0.003, "dev": true, "parameters": 6360, "miss": 2.53955, "seconds": 93.7}
+{"mind": "two_speeds", "seed": 90, "updates": 2000, "rate": 0.003, "dev": true, "parameters": 6244, "miss": 2.54187, "seconds": 145.8}
+{"mind": "two_speeds", "seed": 90, "updates": 2000, "rate": 0.01, "dev": true, "parameters": 6244, "miss": 2.53038, "seconds": 146.9}
+{"mind": "pairs", "seed": 90, "updates": 2000, "rate": 0.01, "dev": true, "parameters": 8760, "miss": 2.56149, "seconds": 81.2}
+{"mind": "counts_large", "seed": 90, "updates": 2000, "rate": 0.01, "dev": true, "parameters": 15512, "miss": 2.54851, "seconds": 94.9}
+{"mind": "counts_large", "seed": 90, "updates": 2000, "rate": 0.003, "dev": true, "parameters": 15512, "miss": 2.5578, "seconds": 100.8}
+{"mind": "counts", "seed": 90, "updates": 2000, "rate": 0.003, "dev": true, "parameters": 4138, "miss": 2.56122, "seconds": 57.8}
+{"mind": "counts", "seed": 90, "updates": 2000, "rate": 0.01, "dev": true, "parameters": 4138, "miss": 2.55031, "seconds": 58.2}
