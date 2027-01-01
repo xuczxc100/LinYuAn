@@ -180,7 +180,7 @@ def choices(person, worth, base=TEST, test=True, people=300, steps=60):
     ok = MUST[said(own["seen"])].gather(2, own["reply"][..., None])
     return {"own": unease(own), "random": unease(run(lambda me, w: w.any_reply())),
             "best_fixed": min(fixed.values()), "which_fixed": min(fixed, key=fixed.get),
-            "live_rules": unease(run(LiveRules(people))), "without_asking": unease(run(without=(ASK,))), "without_news": unease(run(news=False)),
+            "live_rules": unease(run(LiveRules(people))), "without_asking": unease(run(without=(ASK,))), "with_news": unease(run(news=True)),
             "ask_when_sure": asks(sure <= low), "ask_when_unsure": asks(sure >= high),
             "news_when_sure": own["news"][(sure <= low) & free].mean().item(),
             "news_when_unsure": own["news"][(sure >= high) & free].mean().item(),
@@ -193,7 +193,7 @@ def choices(person, worth, base=TEST, test=True, people=300, steps=60):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--part", choices=["full", "forgetful"], default="full")
+    parser.add_argument("--part", choices=["full", "forgetful", "adopted"], default="full")
     parser.add_argument("--dev", action="store_true")
     args = parser.parse_args()
     torch.set_num_threads(1)
@@ -209,11 +209,15 @@ if __name__ == "__main__":
         torch.save(person.state_dict(), saved)
     if args.part == "forgetful":
         person.__class__ = Forgetful
-    worth = learn_worth(person, args.seed)
-    torch.save(worth.state_dict(), home / f"worth-{args.part}-{args.seed}.pt")
+    if args.part == "adopted":                  # 拿掉沒過關的資訊價值，用同樣的權重再考一次
+        worth = Worth().requires_grad_(False)
+        worth.load_state_dict(torch.load(home / f"worth-full-{args.seed}.pt"))
+    else:
+        worth = learn_worth(person, args.seed)
+        torch.save(worth.state_dict(), home / f"worth-{args.part}-{args.seed}.pt")
     where = {"base": 830_000, "test": False} if args.dev else {}
     out = {"seed": args.seed, "part": args.part, "dev": args.dev}
-    if args.part == "full":
+    if args.part != "forgetful":
         torch.manual_seed(args.seed)
         out["feelings"] = feelings(person, worth, **where)
         out["foresight"] = foresight(person, worth, **where)

@@ -51,7 +51,9 @@ class Core(unittest.TestCase):
             me.hear(seen)
             out = her.hear("a", seen.item(), i * 600.0)
             self.assertAlmostEqual((me.v - me.d).item(), out["outlook"], places=3)
-            for a, b in zip(me.imagine()[0][0].tolist(), her.imagine("a").values()):
+            values = me.imagine()[0][0]
+            values[REPLIES.index("ask")] -= me.news[0]        # the worth of news did not pass, so it is not used
+            for a, b in zip(values.tolist(), her.imagine("a").values()):
                 self.assertAlmostEqual(a, b, places=3)
             self.assertEqual(REPLIES[me.choose().item()], her.choose("a"))
             reply = me.choose()

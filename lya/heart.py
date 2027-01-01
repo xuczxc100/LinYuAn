@@ -19,8 +19,8 @@ REPLIES = ("answer", "play", "comfort", "ask", "refuse", "space")
 PHASES = ("calm", "warm", "strained", "hurting", "sorry", "wanting")
 NEEDS = ("novelty", "competence", "connection", "autonomy")
 SEEN = len(SAID) * 3
-ASK, REFUSE, SPACE = 3, 4, 5
-GAMMA, TELLS = .95, .7
+REFUSE = REPLIES.index("refuse")
+GAMMA = .95
 GROWS, LONG, APART = (.015, -.01, .02, -.01), 4.0, 8 * HOUR
 STEP, CROWD = .03, 5        # how fast character follows, and the most one person may weigh: a fifth
 
@@ -83,9 +83,9 @@ class Weights:
     def load(cls):
         return cls(json.loads(Path(__file__).with_name("heart.json").read_text()))
 
-    def remember(self, h, seen, reply, told, gap):
+    def remember(self, h, seen, reply, gap):
         """One step of the memory of a person (a GRU)."""
-        on = [seen // 3, 8 + seen % 3, 11 + reply, *([17 + told - 1] if told else []), *([23] if gap else [])]
+        on = [seen // 3, 8 + seen % 3, 11 + reply, *([23] if gap else [])]
         n = self.size
         x = [sum(row[i] for i in on) + b for row, b in zip(self.person_memory_weight_ih_l0, self.person_memory_bias_ih_l0)]
         y = _add(_times(self.person_memory_weight_hh_l0, h), self.person_memory_bias_hh_l0)
@@ -150,9 +150,9 @@ class Heart:
         fill[1] = _clip(.1 * ahead, -.1, .1)
         return [_clip(g - f) for g, f in zip(gaps, fill)], ahead
 
-    def _reply(self, before, after, told, judged, gaps, long=None):
+    def _reply(self, before, after, gaps, long=None):
         learnt = sum(p * (math.log(max(p, 1e-12)) - math.log(max(q, 1e-12))) for p, q in zip(after, before))
-        fill = [_clip(.3 * learnt, 0, .2), 0.0, .6 * min(0.0, judged[told - 1] - 1 / len(PHASES)) if told else 0.0, 0.0]
+        fill = [_clip(.3 * learnt, 0, .2), 0.0, 0.0, 0.0]
         return [_clip(g + grow * (long or 1.0) - f) for g, grow, f in zip(gaps, GROWS, fill)]
 
     def pain(self, gaps):
@@ -168,9 +168,9 @@ class Heart:
         alone = self.gaps                    # where time by itself would have brought her
         if bond.reply is not None:
             long = None if time - bond.time < APART else LONG * max(1.0, (time - bond.time) / DAY)
-            h = w.remember(bond.h, bond.seen, bond.reply, 0, 1 if long else 0)
+            h = w.remember(bond.h, bond.seen, bond.reply, 1 if long else 0)
             alone = [_clip(g + grow * (long or 1.0)) for g, grow in zip(self.gaps, GROWS)]
-            self.gaps = self._reply(w.expects(bond.h), w.expects(h), 0, bond.judged, self.gaps, long)
+            self.gaps = self._reply(w.expects(bond.h), w.expects(h), self.gaps, long)
             bond.h = h
         chance, judged = w.expects(bond.h), w.judge(bond.h, seen)
         self.gaps, bond.ahead = self._hear(seen, chance, judged, self.gaps, bond.ahead, bond.seen, bond.reply)
@@ -185,22 +185,21 @@ class Heart:
             "expected": chance[seen], "gaps": dict(zip(NEEDS, self.gaps))}
 
     def imagine(self, person):
-        """How each way of answering would probably turn out, including what asking might bring to light."""
+        """How each way of answering would probably turn out."""
         bond, w = self.bond(person), self.w
         before, now = w.expects(bond.h), self.pain(self.gaps)
-        values, each = [], []
-        for reply, told in [(r, 0) for r in range(len(REPLIES))] + [(ASK, t) for t in range(1, len(PHASES) + 1)]:
-            h = w.remember(bond.h, bond.seen, reply, told, 0)
+        values = []
+        for reply in range(len(REPLIES)):
+            h = w.remember(bond.h, bond.seen, reply, 0)
             chance, view, of_person = w.expects(h), w._view(h), _times(w.worth_of_person_weight, h)
-            gaps = self._reply(before, chance, told, bond.judged, self.gaps)
+            gaps = self._reply(before, chance, self.gaps)
             total = 0.0
             for seen, p in enumerate(chance):
                 judged = _softmax(_add(view, w.person_said_weight[seen]))
                 g, ahead = self._hear(seen, chance, judged, gaps, bond.ahead, bond.seen, reply)
                 v = w.worth(of_person, seen, judged, g, ahead)
                 total += p * (now + sum(k * (GAMMA * a - b * b) for k, a, b in zip(self.weight, v, g)))
-            (each if told else values).append(total)
-        values[ASK] = (1 - TELLS) * values[ASK] + TELLS * sum(j * v for j, v in zip(bond.judged, each))
+            values.append(total)
         return dict(zip(REPLIES, values))
 
     def choose(self, person):

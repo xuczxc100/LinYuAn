@@ -201,7 +201,7 @@ class Self:
         self.news = (tells * asks).sum(1) - asks[:, 0]      # 聽到說明比沒聽到好多少：資訊的價值
         return out, spread[:, :len(REPLIES)].sqrt()
 
-    def choose(self, rng=None, heat=0.0, without=(), news=True):
+    def choose(self, rng=None, heat=0.0, without=(), news=False):
         """底線先決定能選什麼，再選想像中最好的。"""
         value, _ = self.imagine()
         if not news:                                # 不把「問了會聽到說明」算進去
@@ -219,7 +219,7 @@ class Self:
         self.reply, self.asked_of = reply, said(self.seen)
 
 
-def live(person, worth, world, people, steps, policy, heat=0.0, rng=None, weight=None, without=(), news=True):
+def live(person, worth, world, people, steps, policy, heat=0.0, rng=None, weight=None, without=(), news=False):
     """過一段日子。回傳每一步的紀錄，包含可以用來學習的落差。"""
     me, keep = Self(person, worth, people, weight), []
     me.news = torch.zeros(people)
