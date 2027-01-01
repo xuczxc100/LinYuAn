@@ -18,7 +18,7 @@ from lya.mind import (ACTIONS, ACTS, DAY, HOUR, INPUTS, LET_GO, RELATION, TRAITS
 def reading(act="chat", **changes):
     base = dict(act=act, novelty=.3, relevance=.8, certainty=.9, controllability=.5,
                 social_significance=.6, expectedness=.5, goal_congruence=0.0, their_feeling=0.0,
-                responsibility="circumstance", why="", look_for=[], lifts=[], stop_asking=False, facts=[])
+                responsibility="circumstance", romance="none", why="", look_for=[], lifts=[], stop_asking=False, facts=[])
     return {**base, **changes}
 
 
@@ -350,6 +350,144 @@ class Conduct(Case):
         for bad in (reading(facts=[fact(None)]), reading("obey"), reading(relevance=float("nan")), reading(certainty="1"), {}):
             with self.assertRaises(language.LanguageError):
                 self.say("a", bad)
+
+
+class Love(Case):
+    def court(self, person="a", days=6):
+        for _ in range(days):
+            for _ in range(3):
+                self.say(person, reading("affection", goal_congruence=.6, romance="flirt"))
+            self.now += DAY
+
+    def love(self, person="a"):
+        return self.lya.mind.relation(person).romance
+
+    def choose(self, what, person="a"):
+        return self.say(person, what)["decision"]["romance"]
+
+    ASK = reading("affection", goal_congruence=.6, romance="confess")
+
+    def test_love_needs_time_and_then_both_say_yes(self):
+        for _ in range(30):
+            self.assertEqual("not_yet", self.choose(self.ASK))
+        self.assertLessEqual(self.love().heart, .151)
+        self.now += DAY
+        self.court(days=3)
+        self.assertEqual("none", self.love().stage)
+        self.assertEqual("accept", self.choose(self.ASK))
+        self.assertEqual("together", self.love().stage)
+        self.assertIn("答應", self.model.seen[-1]["romance"]["choice"])
+        self.lya.close()
+        self.lya = self.wake()
+        self.assertEqual("together", self.love().stage)
+
+    def test_kindness_alone_is_not_courtship(self):
+        for _ in range(40):
+            self.say("a", reading("affection", goal_congruence=.9))
+            self.now += DAY / 4
+        self.assertEqual(0, self.love().heart)
+
+    def test_she_asks_once_and_takes_no_for_an_answer(self):
+        self.court(days=12)
+        self.assertEqual(1, sum(e["decision"]["romance"] == "confess" for e in self.lya.events()))
+        self.assertTrue(self.love().asked)
+        before = self.love().heart
+        self.say("a", reading("chat", romance="decline"))
+        self.assertLess(self.love().heart, before)
+        for _ in range(20):
+            self.assertIsNone(self.choose(reading("affection", goal_congruence=.9)))
+            self.now += DAY / 2
+        self.assertFalse(self.love().asked)
+
+    def test_their_yes_makes_a_couple(self):
+        self.court(days=12)
+        self.assertEqual("accept", self.choose(reading("affection", romance="accept")))
+
+    def test_one_partner_at_a_time(self):
+        self.court()
+        self.choose(self.ASK)
+        self.assertEqual("taken", self.choose(self.ASK, "b"))
+        self.say("a", reading("chat", romance="decline"))
+        self.assertEqual("apart", self.love().stage)
+        self.assertIn("剛剛分開", self.model.seen[-1]["romance"]["choice"])
+        self.assertEqual("not_yet", self.choose(self.ASK, "b"))
+
+    def test_forgetting_a_breakup_does_not_give_her_two_partners(self):
+        self.court()
+        self.choose(self.ASK)
+        left = self.say("a", reading("chat", romance="decline"))
+        self.court("b")
+        self.assertEqual("accept", self.choose(self.ASK, "b"))
+        self.lya.forget([left["id"]])
+        self.assertEqual(("apart", "together"), (self.love().stage, self.love("b").stage))
+
+    def test_she_waits_for_one_answer_at_a_time(self):
+        self.court(days=12)
+        self.court("b", days=12)
+        self.assertTrue(self.love().asked)
+        self.assertFalse(self.love("b").asked)
+        self.now += 5 * DAY
+        self.court("b", days=2)
+        self.assertTrue(self.love("b").asked)
+
+    def test_she_does_not_confess_again_and_stops_waiting_once_answered(self):
+        self.court(days=12)
+        for _ in range(4):
+            self.say("a", INSULT)
+        self.assertEqual("not_yet", self.choose(reading("affection", romance="accept")))
+        self.assertFalse(self.love().asked)
+        self.say("a", reading("chat", romance="decline"))
+        self.court(days=12)
+        self.assertEqual(1, sum(e["decision"]["romance"] == "confess" for e in self.lya.events()))
+
+    def test_others_learn_only_that_she_is_taken(self):
+        self.court()
+        self.choose(self.ASK)
+        self.say("b", reading("question"))
+        self.assertTrue(self.model.seen[-1]["romance"]["taken"])
+        self.say("a", reading())
+        self.assertFalse(self.model.seen[-1]["romance"]["taken"])
+
+    def test_she_may_leave_when_it_hurts(self):
+        self.court()
+        self.choose(self.ASK)
+        choices = []
+        for _ in range(12):
+            choices.append(self.choose(INSULT))
+            self.now += DAY / 2
+        self.assertEqual(1, choices.count("end"))
+        self.assertEqual("apart", self.love().stage)
+
+    def test_never_with_someone_under_age(self):
+        self.court()
+        self.choose(self.ASK)
+        self.say("a", reading(certainty=.1, romance="minor"))
+        self.court()
+        self.assertIsNone(self.choose(self.ASK))
+        self.assertEqual((0, "none"), (self.love().heart, self.love().stage))
+        self.assertFalse(self.model.seen[-1]["romance"]["allowed"])
+
+    def test_unclear_words_decide_nothing(self):
+        self.court()
+        self.assertIsNone(self.choose({**self.ASK, "certainty": .2}))
+
+    def test_forgetting_undoes_it_and_older_events_still_work(self):
+        self.court()
+        yes = self.say("a", self.ASK)
+        self.assertEqual("together", self.love().stage)
+        self.lya.forget([yes["id"]])
+        self.assertEqual("none", self.love().stage)
+        old = self.say("b", reading("affection", goal_congruence=.5))
+        del old["reading"]["romance"], old["decision"]["romance"]
+        mind = Mind()
+        mind.live(old)
+        self.assertEqual(0, mind.relation("b").romance.heart)
+
+    def test_it_can_be_looked_at(self):
+        self.court()
+        number = self.say("a", self.ASK)["id"]
+        self.assertIn("交往中", telegram.printed(cli.show_people, self.lya, "a"))
+        self.assertIn("答應交往", telegram.printed(cli.show_why, self.lya, number, "a"))
 
 
 class Remembering(Case):

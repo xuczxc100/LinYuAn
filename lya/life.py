@@ -116,9 +116,11 @@ class Lya:
         recent = self.events(person, RECENT, "message")
         turns = [{"them": e["text"], "lya": "" if e["reply"] == REMOVED else e["reply"]} for e in recent]
         known = mind.recall(person, text)
+        romance = mind.relation(person).romance
         reading = language.read(self.model, {
             "message": text, "recent": turns,
             "known": [{"id": m.id, "text": m.text, "kind": m.kind} for m in known if not m.replaced_by],
+            "romance": {"stage": romance.stage, "asked": romance.asked},
             "boundaries": [{"id": i, "text": words} for i, words, _ in mind.relation(person).boundaries]})
         event = {"id": self._next_id(), "time": now, "kind": "message", "person": person,
                  "text": text, "reading": reading, "model": self.model.name, "core": CORE}
@@ -127,15 +129,15 @@ class Lya:
         # Everything the language model saw, so that forgetting can find what came of it.
         event["seen"] = sorted({m.id for m in [*known, *recalled]})
         event["context"] = [e["id"] for e in recent]
-        mind.feel(event)
+        left = mind.feel(event)["left"]
         event["decision"] = mind.decide(event)
-        event["reply"] = language.speak(self.model, self._state(mind, event, recalled, turns))
+        event["reply"] = language.speak(self.model, self._state(mind, event, recalled, turns, left))
         mind.acted(event)
         self._write(event)
         self.mind = mind
         return event
 
-    def _state(self, mind, event, recalled, turns):
+    def _state(self, mind, event, recalled, turns, left):
         person = event["person"]
         due = mind.emotions(person)
         strongest = sorted((e for e in due if due[e] > .08), key=lambda e: -due[e])[:4]
@@ -149,6 +151,9 @@ class Lya:
             "boundaries": [words for _, words, _ in relation.boundaries],
             "mood": round(mind.mood, 2),
             "relation": {k: round(v, 2) for k, v in relation.values.items()},
+            "romance": {"stage": relation.romance.stage, "heart": round(relation.romance.heart, 2),
+                        "allowed": not relation.romance.minor, "taken": mind.taken(person),
+                        "choice": language.LOVE.get("left" if left else event["decision"]["romance"], "")},
             "character": {k: round(v, 2) for k, v in mind.traits.items()},
             "understood_as": event["reading"]["why"],
             "memories": [{"text": m.text, "kind": "changed" if m.replaced_by else m.kind,

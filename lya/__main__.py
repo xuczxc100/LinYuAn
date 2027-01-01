@@ -25,6 +25,7 @@ from .foresight import collect, miss, outcome
 from .language import ClaudeCLI, LanguageError
 from .learning import LEAST
 from .life import Asleep, Lya, named
+from .mind import SAYS_YES
 
 FEELING = {"joy": "開心", "sadness": "難過", "anger": "生氣", "fear": "害怕", "surprise": "驚訝",
            "disgust": "反感", "curiosity": "好奇", "affection": "喜愛", "disappointment": "失望",
@@ -40,6 +41,8 @@ TRAIT = {"openness": "開放", "conscientiousness": "盡責", "extraversion": "�
 ACTION = {"answer": "直接回應", "clarify": "先問清楚", "explore": "好奇追問", "share_feeling": "說出感受",
           "comfort": "安慰", "celebrate": "一起高興", "apologize": "道歉", "make_peace": "和解",
           "set_boundary": "劃清界線", "respect_boundary": "尊重界線"}
+LOVE = {"accept": "答應交往", "not_yet": "還沒準備好交往", "taken": "已經有對象，婉拒",
+        "confess": "告白", "end": "分手"}
 KIND = {"said": "你說過", "guess": "推測", "reflection": "她的想法"}
 
 
@@ -70,6 +73,21 @@ def show_state(lya):
     print("個性 " + "　".join(f"{TRAIT[t]} {x:.3f}" for t, x in mind.traits.items()))
 
 
+def love(romance):
+    """Where she stands with someone, in a few words."""
+    if romance.minor:
+        return "只當朋友（未滿 18 歲）"
+    if romance.stage == "together":
+        stage = "交往中"
+    elif romance.asked:
+        stage = "她告白了，等你回答"
+    elif romance.stage == "apart":
+        stage = "分開了"
+    else:
+        stage = "心動" if romance.heart >= SAYS_YES else "有點在意" if romance.heart >= .1 else "沒有特別的感覺"
+    return f"{stage}（心動 {romance.heart:.2f}）"
+
+
 def show_people(lya, only=None):
     known = present(lya).relations
     if not known or only is not None and only not in known:
@@ -79,6 +97,7 @@ def show_people(lya, only=None):
             continue
         print(f"{person}（{r.messages} 則）")
         print("  " + "　".join(f"{BOND[k]} {v:.2f}" for k, v in r.values.items()))
+        print(f"  戀愛 {love(r.romance)}")
 
 
 def show_memories(lya, person):
@@ -113,6 +132,8 @@ def show_why(lya, number, person):
         print("其中訓練帶來的：" + "　".join(f"{FEELING[e]} {x:+.2f}" for e, x in learnt.items() if abs(x) > .02))
     print("這句話引起：" + ("　".join(f"{FEELING[e]} +{x:.2f}" for e, x in found["changed"]["felt"].items()) or "沒有明顯情緒"))
     print("關係變化：" + "　".join(f"{BOND[k]} {v:+.3f}" for k, v in found["changed"]["relation"].items()))
+    if abs(found["changed"]["heart"]) > .001:
+        print(f"心動變化：{found['changed']['heart']:+.3f}")
     if found["changed"]["traits"]:
         print("個性變化：" + "　".join(f"{TRAIT[k]} {v:+.4f}" for k, v in found["changed"]["traits"].items()))
     print("當時情緒的來源：")
@@ -125,6 +146,8 @@ def show_why(lya, number, person):
     scores = sorted(decision["scores"].items(), key=lambda p: -p[1])
     print("考慮過：" + "　".join(f"{ACTION[a]} {s:.2f}" for a, s in scores))
     print(f"決定：{ACTION[decision['action']]}，流露程度 {decision['expression']:.2f}")
+    if decision.get("romance"):
+        print(f"戀愛上的決定：{LOVE[decision['romance']]}")
 
 
 def strength(word):

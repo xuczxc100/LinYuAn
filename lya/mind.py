@@ -27,7 +27,7 @@ UNPLEASANT = ("sadness", "anger", "fear", "disgust", "disappointment", "guilt", 
 MOOD_HALF_LIFE = 12 * HOUR
 CONFLICT_HALF_LIFE = 14 * DAY
 GONE = 0.01
-CORE = 2  # raise when the rules below change: old events would then feel different
+CORE = 3  # raise when the rules below change: old events would then feel different
 
 TRAITS = {
     "openness": 0.91, "conscientiousness": 0.76, "extraversion": 0.63,
@@ -103,6 +103,13 @@ ACTS = {
                           traits={"agreeableness": -1}),
     "goodbye": Act({"respect_boundary": 1.0}),
 }
+# Romance. What they show in a message; "minor" means they seem to be under 18.
+ROMANCE = ("none", "flirt", "confess", "accept", "decline", "minor")
+WARMING = {"flirt": .5, "confess": 1.0, "accept": 1.0}
+WARM_ACTS = ("affection", "share_good", "share_bad", "thanks", "praise", "promise_kept")
+HEART_RATE, HEART_PER_DAY, HEART_HALF_LIFE = .12, .15, 45 * DAY
+ANSWER_WITHIN = 14 * DAY  # after this long without a word, she no longer waits for a yes
+SAYS_YES, SPEAKS_UP = .3, .5  # how much she must be drawn to someone to accept, or to ask herself
 LET_GO = ("withdraw", "boundary", "goodbye")
 # After being asked to stop, LYA does not press with questions or her own feelings.
 WITHDRAWN_FOR, BOUNDARY_FOR = 6 * HOUR, 14 * DAY
@@ -162,6 +169,17 @@ class Memory:
 
 
 @dataclass
+class Romance:
+    """Where she stands with one person. Being a couple takes a yes from both."""
+    heart: float = 0.0  # how drawn she is to them
+    stage: str = "none"  # none | together | apart
+    asked: bool = False  # she confessed and has not heard an answer
+    confessed: bool = False  # she has said it once, and will not say it again
+    declined: bool = False  # they said no; she does not bring it up again unless they do
+    minor: bool = False  # never, whatever else is said
+
+
+@dataclass
 class Relation:
     values: dict = field(default_factory=lambda: dict(RELATION))
     expects: float = 0.0  # how well an exchange usually goes
@@ -177,6 +195,7 @@ class Relation:
     last_time: float | None = None
     withdrawn_until: float = 0.0
     boundaries: list = field(default_factory=list)  # (event, their words, holding back until)
+    romance: Romance = field(default_factory=Romance)
 
 
 # What she goes by when guessing how a reply will be taken: the message, what she did, the usual.
@@ -231,6 +250,7 @@ class Mind:
             self.needs[name] = clip(self.needs[name] + rate * elapsed / DAY)
         for relation in self.relations.values():
             relation.values["conflict"] = halve(relation.values["conflict"], elapsed, CONFLICT_HALF_LIFE)
+            relation.romance.heart = halve(relation.romance.heart, elapsed, HEART_HALF_LIFE)
         self.feelings = [f for f in self.feelings if self.strength(f) > GONE]
 
     def strength(self, feeling):
@@ -279,7 +299,8 @@ class Mind:
                   *(float(reading["responsibility"] == c) for c in CAUSES),
                   *relation.values.values(), self.mood]
         relation.inputs = inputs
-        plain = self._arouse(reading, relation, surprise)
+        signal = self.signal(event)
+        plain = self._arouse(reading, relation, surprise, signal)
         felt, relation.nudge = plain, dict.fromkeys(ACTIONS, 0.0)
         if self.weights():
             feelings, actions = network.run(self.weights(), inputs, len(HALF_LIFE))
@@ -297,6 +318,8 @@ class Mind:
         self.mood = clip(self.mood + 0.15 * (pleasant - unpleasant), -1, 1)
 
         moved = self._relate(relation, person, act, sure, surprise, len(reading["facts"]))
+        together = relation.romance.stage == "together"
+        drawn = self._court(person, reading, signal)
         if act.verdict is not None and relation.last_action:
             old = relation.habits.get(relation.last_action, 0.0)
             relation.habits[relation.last_action] = old + 0.2 * sure * (act.verdict - old)
@@ -334,9 +357,11 @@ class Mind:
         relation.messages += 1
         relation.last_time = self.time
         return {"felt": felt, "relation": moved, "traits": grown, "surprise": surprise,
+                "heart": drawn,
+                "left": together and relation.romance.stage != "together",
                 "plain": plain, "inputs": inputs, "guessed": told["guess"] if told else None}
 
-    def _arouse(self, r, relation, surprise):
+    def _arouse(self, r, relation, surprise, signal):
         t, bond = self.traits, relation.values
         counts = r["relevance"] * (.4 + .6 * r["certainty"])
         good = max(0.0, r["goal_congruence"]) * counts
@@ -362,6 +387,12 @@ class Mind:
             "loneliness": .8 * bad * bond["intimacy"] if r["act"] in LET_GO else 0.0,
             "anticipation": .5 * r["relevance"] * max(0.2, good) if r["act"] == "promise" else 0.0,
         }
+        heart = relation.romance.heart
+        if signal in WARMING and r["act"] != "insult":
+            raw["joy"] += .3 * sure * (.2 + heart)
+            raw["affection"] += .5 * sure * (.2 + heart)
+        elif signal == "decline":
+            raw["sadness"] += .7 * sure * heart
         gain = .6 + .6 * t["sensitivity"]
         felt = {}
         for name, x in raw.items():
@@ -370,6 +401,73 @@ class Mind:
             if x > .03:
                 felt[name] = x
         return felt
+
+    # ---- romance ------------------------------------------------------------
+
+    def signal(self, event):
+        """What they showed, if it is clear enough and may count with this person."""
+        reading, romance = event["reading"], self.relation(event["person"]).romance
+        shown = reading.get("romance", "none")  # events from before she could love have none
+        if shown == "minor":
+            return shown  # when in doubt, too
+        if romance.minor or reading["certainty"] < UNCLEAR:
+            return "none"
+        return shown
+
+    def taken(self, person):
+        """Whether she is together with someone else."""
+        return any(p != person and r.romance.stage == "together" for p, r in self.relations.items())
+
+    def waiting(self, person):
+        """Whether someone else may still answer her confession."""
+        return any(p != person and r.romance.asked and self.time - (r.last_time or 0) < ANSWER_WITHIN
+                   for p, r in self.relations.items())
+
+    def _court(self, person, reading, signal):
+        """Let what they showed move her heart. Returns by how much."""
+        relation = self.relation(person)
+        romance, old, sure = relation.romance, relation.romance.heart, reading["certainty"]
+        if signal == "minor":
+            relation.romance = Romance(minor=True)
+            return -old
+        if signal == "decline":
+            romance.stage = "apart" if romance.stage == "together" else romance.stage
+            romance.declined, romance.asked, romance.heart = True, False, old / 2
+            return romance.heart - old
+        if reading["act"] == "insult":
+            romance.heart = max(0.0, old - .15 * sure)
+            return romance.heart - old
+        if signal in WARMING:
+            romance.declined = False
+        # Kindness alone is not courtship: it only deepens what they have shown to want.
+        warm = WARMING.get(signal, 0.0)
+        if not warm and old and not romance.declined and reading["act"] in WARM_ACTS:
+            warm = .4
+        if self.taken(person):
+            warm = 0.0
+        change = HEART_RATE * sure * warm * (1 - old) * (.5 + relation.values["trust"])
+        romance.heart += self._ration(("heart", person), change, HEART_PER_DAY)
+        return romance.heart - old
+
+    def _choose_love(self, event, action):
+        """Her own choice about being together: accept, not_yet, taken, confess, end or nothing."""
+        person, act = event["person"], event["reading"]["act"]
+        relation = self.relation(person)
+        romance, bond = relation.romance, relation.values
+        if romance.minor or action == "set_boundary" and romance.stage != "together":
+            return None
+        if romance.stage == "together":
+            hurt = bond["trust"] < .2 or bond["conflict"] > .6
+            return "end" if hurt and act not in LET_GO else None
+        well = bond["trust"] >= .4 and bond["conflict"] < .3
+        if self.signal(event) in ("confess", "accept"):
+            if self.taken(person):
+                return "taken"
+            return "accept" if well and romance.heart >= SAYS_YES else "not_yet"
+        if (action == "share_feeling" and well and romance.heart >= SPEAKS_UP
+                and not (romance.confessed or romance.declined or self.taken(person) or self.waiting(person))):
+            return "confess"
+        return None
 
     def _ration(self, what, change, per_day):
         """Slow things stay slow: a flood within a day cannot buy trust or a new character."""
@@ -501,7 +599,7 @@ class Mind:
         share, most = EXPRESSION[action]
         felt = max(.3 * now[e] + .7 * due[e] for e in now)  # others' doing shows little here
         show = min(most, felt * share * (.5 + .5 * t["extraversion"]))
-        return {"action": action, "expression": round(show, 3),
+        return {"action": action, "expression": round(show, 3), "romance": self._choose_love(event, action),
                 "scores": {a: round(s, 3) for a, s in scores.items() if s}}
 
     def foresee(self, person, action):
@@ -528,6 +626,19 @@ class Mind:
     def acted(self, event):
         relation, action = self.relation(event["person"]), event["decision"]["action"]
         relation.last_action = action
+        romance, choice = relation.romance, event["decision"].get("romance")
+        if choice and not romance.minor:
+            romance.asked = choice == "confess"
+            romance.confessed = romance.confessed or romance.asked
+        if choice == "accept" and not romance.minor:
+            # Forgetting can remove the end of an earlier love. The later choice stands.
+            for other in self.relations.values():
+                other.romance.asked = False
+                if other.romance.stage == "together":
+                    other.romance.stage = "apart"
+            romance.stage = "together"
+        elif choice == "end" and romance.stage == "together":
+            romance.stage, romance.heart = "apart", romance.heart / 2
         relation.foresees = {**self.foresee(event["person"], action), "event": event["id"], "time": self.time,
                               "situation": (event["reading"]["act"], action)}
 
