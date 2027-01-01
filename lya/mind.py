@@ -185,6 +185,7 @@ MISTAKES = ("correction", "criticism", "boundary")
 REPLY_WITHIN = 12 * HOUR  # after this, a message is no longer an answer to the last one
 CAUTION = 1.5  # what a certain mistake costs an action
 DOUBT = 2.0    # how much experience the usual rate of mistakes counts for
+FADES = 14 * DAY  # half of what went wrong is let go in this time, so nothing is given up for good
 SHAPES = {"lessons": (INPUTS, len(HALF_LIFE) + len(ACTIONS)), "reactions": (FORESEEN, 3)}
 
 
@@ -265,6 +266,10 @@ class Mind:
         self.pass_time(event["time"])
         relation = self.relation(person)
         sure = reading["certainty"]
+        if relation.last_time:
+            kept = 0.5 ** (max(0.0, self.time - relation.last_time) / FADES)
+            relation.tried = {k: [answers * kept, mistakes * kept]
+                              for k, (answers, mistakes) in relation.tried.items()}
         told, relation.foresees = relation.foresees, None
         if told and self.time - told["time"] > REPLY_WITHIN:
             told = None
@@ -297,9 +302,11 @@ class Mind:
             relation.habits[relation.last_action] = old + 0.2 * sure * (act.verdict - old)
         mistaken = reading["act"] in MISTAKES
         if told:
+            # Correcting an answer is about what it said, not about having answered.
+            wrong = mistaken and (reading["act"], told["situation"][1]) != ("correction", "answer")
             seen = relation.tried.setdefault(told["situation"], [0.0, 0.0])
             seen[0] += sure
-            seen[1] += sure * mistaken
+            seen[1] += sure * wrong
         rate = 0.2 * sure
         relation.expects += rate * (reading["goal_congruence"] - relation.expects)
         relation.usual_feeling += rate * (reading["their_feeling"] - relation.usual_feeling)
@@ -475,7 +482,9 @@ class Mind:
         if "clarify" in allowed and reading["certainty"] < UNCLEAR:
             scores["clarify"] = max(scores["clarify"], .4 + pull["clarify"])
         if relation.tried:
-            risk = {a: self.risk(relation, reading["act"], a) for a in scores}
+            # Protecting a boundary, hers or theirs, is never unlearnt by being criticised for it.
+            risk = {a: 0.0 if a.endswith("_boundary") else self.risk(relation, reading["act"], a)
+                    for a in scores}
             least = min((risk[a] for a, s in scores.items() if s > 0), default=0.0)
             # Something that fits stays ahead of everything that does not.
             scores = {a: max(.05, s - CAUTION * max(0.0, risk[a] - least)) if s > 0 else s
@@ -509,10 +518,12 @@ class Mind:
         """How often this went wrong with this person, in this kind of moment.
 
         From what really followed, not from the network: it has never seen what an
-        untried action would have led to. Something untried is simply as usual.
+        untried action would have led to. Something untried is simply as usual, and being
+        answered without trouble is no better than that: silence must not count against.
         """
         answers, mistakes = relation.tried.get((act, action), (0.0, 0.0))
-        return (mistakes + DOUBT * relation.usual_mistakes) / (answers + DOUBT)
+        usual = relation.usual_mistakes
+        return max(usual, (mistakes + DOUBT * usual) / (answers + DOUBT))
 
     def acted(self, event):
         relation, action = self.relation(event["person"]), event["decision"]["action"]

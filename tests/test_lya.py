@@ -690,11 +690,11 @@ class Foresight(Case):
         self.assertEqual("comfort", actions[0])
         self.assertNotIn("comfort", actions[10:])
         before = inside(self.lya.mind)
-        taken = self.lya.grow()
+        taken = dict(self.lya.grow())
         self.assertEqual(["reactions"], list(taken))
         self.assertLess(taken["reactions"]["after"], taken["reactions"]["before"] / 2)
         self.assertEqual(before, inside(self.lya.mind))
-        self.assertEqual({}, self.lya.grow())  # nothing new to practise on
+        self.assertEqual({}, dict(self.lya.grow()))  # nothing new to practise on
         self.say("b", reading("share_bad", their_feeling=-.7))
         self.assertEqual("comfort", self.lya.events()[-1]["decision"]["action"])  # b is not a
 
@@ -706,21 +706,21 @@ class Foresight(Case):
 
     def test_reactions_without_a_pattern_are_not_adopted(self):
         self.live_with(100, random.Random(3))
-        self.assertEqual({}, self.lya.grow())
+        self.assertEqual({}, dict(self.lya.grow()))
         self.assertIsNone(self.lya.mind.weights("reactions"))
 
     def test_undo_waits_until_asked(self):
         self.live_with(60)
-        self.assertTrue(self.lya.grow())
+        self.assertTrue(dict(self.lya.grow()))
         self.assertEqual("reactions", self.lya.untrain())
         self.assertIsNone(self.lya.mind.weights("reactions"))
         self.live_with(40)
-        self.assertEqual({}, self.lya.grow())
+        self.assertEqual({}, dict(self.lya.grow()))
         self.assertTrue(self.lya.train("reactions")["passed"])
 
     def test_forgetting_an_exchange_removes_weights_that_learnt_it(self):
         self.live_with(60)
-        self.assertTrue(self.lya.grow())
+        self.assertTrue(dict(self.lya.grow()))
         self.lya.forget([self.lya.events(kind="message")[5]["id"]])
         self.assertIsNone(self.lya.mind.weights("reactions"))
 
@@ -733,6 +733,39 @@ class Foresight(Case):
         self.assertIsNone(self.lya.why()["changed"]["guessed"])
         self.assertEqual({}, self.lya.mind.relations["a"].tried)
         self.assertEqual([], foresight.collect(self.lya.events()))
+
+    def test_criticism_cannot_wear_down_her_own_boundary(self):
+        for _ in range(12):
+            self.assertEqual("set_boundary", self.say("a", INSULT)["decision"]["action"])
+            self.say("a", reading("criticism"))
+
+    def test_a_corrected_answer_does_not_stop_her_from_answering(self):
+        for _ in range(8):
+            self.assertEqual("answer", self.say("a", reading("question"))["decision"]["action"])
+            self.say("a", reading("correction"))
+
+    def test_what_went_wrong_is_not_given_up_for_good(self):
+        self.live_with(40)
+        self.assertNotEqual("comfort", self.say("a", reading("share_bad"))["decision"]["action"])
+        self.now += 90 * DAY
+        self.assertEqual("comfort", self.say("a", reading("share_bad"))["decision"]["action"])
+
+    def test_not_being_answered_does_not_count_against_a_reply(self):
+        for _ in range(20):  # questions are answered and followed up, chat is met with silence
+            self.say("a", reading("question"))
+            self.now += HOUR
+            self.say("a", reading())
+            self.now += DAY
+        relation, risk = self.lya.mind.relations["a"], self.lya.mind.risk
+        self.assertEqual({"question"}, {act for act, _ in relation.tried})
+        self.assertEqual(risk(relation, "chat", "explore"), risk(relation, "question", "answer"))
+
+    def test_trying_again_after_forgetting_waits_for_new_messages_only(self):
+        self.live_with(60, random.Random(3))
+        dict(self.lya.grow())
+        self.lya.forget_person("a")
+        self.live_with(50)
+        self.assertTrue(dict(self.lya.grow()))
 
     def test_past_mistakes_never_outrank_a_wish_to_stop(self):
         for _ in range(6):
@@ -811,11 +844,21 @@ class Telegram(Case):
         self.write("嗨")
         report = {"passed": True, "before": .2, "after": .1}
         with (mock.patch.object(telegram, "QUIET", -1), mock.patch.object(self.lya, "reflect"),
-              mock.patch.object(self.lya, "grow", return_value={"reactions": report})):
+              mock.patch.object(self.lya, "grow", return_value=[("reactions", report)])):
             self.post.think_back()
         self.assertEqual(7, self.post.outbox[0][0])
         self.assertIn("/undo", self.post.outbox[0][1])
         self.assertIn("反應", self.write("/progress"))
+
+    def test_failing_practice_does_not_stop_her_or_hide_what_changed(self):
+        def grow():
+            yield "reactions", {"before": .2, "after": .1}
+            raise KeyError("x")
+        self.post.last = {"7": -1e9}
+        with (mock.patch.object(self.lya, "reflect"), mock.patch.object(self.lya, "grow", grow),
+              contextlib.redirect_stderr(io.StringIO())):
+            self.post.think_back()
+        self.assertEqual(1, len(self.post.outbox))
 
     def test_trouble_is_told_and_counts_for_nothing(self):
         self.model.fail = "read"

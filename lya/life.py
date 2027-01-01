@@ -219,21 +219,20 @@ class Lya:
         return report
 
     def grow(self):
-        """Train by herself on what has gathered. Returns the reports of what was taken up."""
-        events, taken = self.events(), {}
+        """Train by herself on what has gathered. Yields what was taken up, as it happens."""
+        events = self.events()
         for part, kind in (("lessons", "lesson"), ("reactions", "message")):
             last = next((e for e in reversed(events)
                          if e["kind"] == "training" and e.get("part", "lessons") == part), None)
             if last and last.get("undo"):
                 continue  # someone did not like the result; wait until they ask
-            count = sum(e["kind"] == kind and (not last or e["id"] > last["id"]) for e in events)
-            if count - self.tried.get((part, last and last["id"]), 0) < ENOUGH[part]:
+            since = max(last["id"] if last else 0, self.tried.get(part, 0))
+            if sum(e["kind"] == kind and e["id"] > since for e in events) < ENOUGH[part]:
                 continue
-            self.tried[part, last and last["id"]] = count
+            self.tried[part] = events[-1]["id"]
             report = self.train(part)
             if report["passed"]:
-                taken[part] = report
-        return taken
+                yield part, report
 
     def _lineage(self, part):
         """The version in use and the ones it replaced, newest first."""

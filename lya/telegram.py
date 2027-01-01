@@ -212,10 +212,12 @@ class Post:
                 del self.last[person]
                 with contextlib.suppress(LanguageError, ValueError, sqlite3.Error, OSError):
                     self.lya.reflect(person)
-                with contextlib.suppress(ValueError, sqlite3.Error, OSError):
-                    if taken := self.lya.grow():
-                        told = [GROWN[part].format(**report) for part, report in taken.items()]
-                        self.outbox.append((int(person), "\n".join([*told, "不喜歡的話可以用 /undo 退回。"])))
+                try:
+                    for part, report in self.lya.grow():
+                        self.outbox.append((int(person), GROWN[part].format(**report)
+                                            + "\n不喜歡的話可以用 /undo 退回。"))
+                except Exception as error:  # practice is optional; talking is not
+                    print(f"practice failed: {type(error).__name__}", file=sys.stderr, flush=True)
 
 
 def main():

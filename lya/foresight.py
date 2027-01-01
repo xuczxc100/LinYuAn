@@ -82,5 +82,7 @@ def train(events, current=None, known=()):
         report.update(fresh=len(later), **compare(plain, unseen, .005))
     if not report["passed"]:
         return None, report
-    report["learnt_from"] = sorted({i for p in pairs for i in p["ids"]})
+    # Everything before the last one shaped what she knew at the time, so it all counts.
+    last = pairs[-1]["ids"][1]
+    report["learnt_from"] = [e["id"] for e in events if e["kind"] == "message" and e["id"] <= last]
     return _fit(pairs), report
