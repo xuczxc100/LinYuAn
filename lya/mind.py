@@ -1,0 +1,394 @@
+"""The mind: a pure fold over what happened.
+
+Nothing here talks to a language model or a disk. The same events always give
+the same mind, so every feeling can be traced to the events behind it, and
+deleting an event removes its effect.
+
+The numbers are hand-set starting values, not trained weights.
+"""
+
+import math
+from dataclasses import dataclass, field
+
+MINUTE, HOUR, DAY = 60.0, 3600.0, 86400.0
+
+# How long each feeling takes to fade to half.
+HALF_LIFE = {
+    "joy": 3 * HOUR, "sadness": 6 * HOUR, "anger": 2 * HOUR, "fear": 2 * HOUR,
+    "surprise": 10 * MINUTE, "disgust": 2 * HOUR, "curiosity": 2 * HOUR,
+    "affection": 12 * HOUR, "disappointment": 5 * HOUR, "guilt": 8 * HOUR,
+    "loneliness": 6 * HOUR, "anticipation": 4 * HOUR,
+}
+PLEASANT = ("joy", "curiosity", "affection", "anticipation")
+UNPLEASANT = ("sadness", "anger", "fear", "disgust", "disappointment", "guilt", "loneliness")
+MOOD_HALF_LIFE = 12 * HOUR
+CONFLICT_HALF_LIFE = 14 * DAY
+GONE = 0.01
+
+TRAITS = {
+    "openness": 0.91, "conscientiousness": 0.76, "extraversion": 0.63,
+    "agreeableness": 0.72, "neuroticism": 0.38, "curiosity": 0.95,
+    "independence": 0.86, "empathy": 0.81, "persistence": 0.89,
+    "sensitivity": 0.67, "assertiveness": 0.72, "adaptability": 0.84,
+    "risk_tolerance": 0.55,
+}
+TRAIT_STEP, TRAIT_PER_DAY, TRAIT_REACH = 0.001, 0.004, 0.15
+
+RELATION = {
+    "familiarity": 0.0, "trust": 0.4, "intimacy": 0.0, "respect": 0.5,
+    "affection": 0.2, "perceived_safety": 0.5, "reciprocity": 0.5,
+    "conflict": 0.0, "predictability": 0.3, "understanding": 0.0,
+    "confidence": 0.0,
+}
+RELATION_RATE, RELATION_PER_DAY = 0.1, 0.15
+
+# Needs grow on their own, per day, and are met by what happens.
+NEEDS = {"connection": 0.25, "competence": 0.15, "respect": 0.05, "novelty": 0.3}
+
+ACTIONS = ("answer", "clarify", "explore", "share_feeling", "comfort", "celebrate",
+           "apologize", "make_peace", "set_boundary", "respect_boundary")
+
+
+@dataclass(frozen=True)
+class Act:
+    """What a kind of message does, before who said it and how surely is counted."""
+    fit: dict
+    relation: dict = field(default_factory=dict)
+    verdict: float | None = None  # what it says about LYA's previous action
+    eases: dict = field(default_factory=dict)
+    traits: dict = field(default_factory=dict)
+
+
+# Verdicts come from being right, useful, kept to one's word or respectful.
+# How often someone writes, or how attached they are, is never a reward.
+ACTS = {
+    "chat": Act({"answer": .5, "explore": .4, "share_feeling": .3}, eases={"connection": .1}),
+    "question": Act({"answer": .9, "clarify": .1}, eases={"connection": .05}),
+    "request": Act({"answer": .9, "clarify": .2}, eases={"connection": .05}),
+    "share_good": Act({"celebrate": .9, "explore": .4},
+                      {"intimacy": .4, "trust": .2, "affection": .2}, eases={"connection": .2}),
+    "share_bad": Act({"comfort": .9, "explore": .2},
+                     {"intimacy": .6, "trust": .4}, eases={"connection": .2}),
+    "praise": Act({"answer": .5, "share_feeling": .5},
+                  {"respect": .4, "affection": .3, "perceived_safety": .2}, 1.0,
+                  {"competence": .4, "respect": .2}),
+    "thanks": Act({"answer": .6, "share_feeling": .4},
+                  {"trust": .3, "reciprocity": .4, "affection": .2}, 1.0,
+                  {"competence": .3}, {"empathy": 1}),
+    "affection": Act({"share_feeling": .7, "answer": .4},
+                     {"affection": .6, "intimacy": .4, "perceived_safety": .3},
+                     eases={"connection": .3}),
+    "apology": Act({"make_peace": .9, "share_feeling": .3},
+                   {"conflict": -1.0, "trust": .3, "respect": .3, "perceived_safety": .3},
+                   eases={"respect": .3}, traits={"adaptability": 1}),
+    "correction": Act({"apologize": .5, "answer": .5, "clarify": .2},
+                      {"respect": .1}, -0.6, traits={"conscientiousness": 1}),
+    "criticism": Act({"clarify": .5, "apologize": .4, "answer": .3},
+                     {"conflict": .3, "perceived_safety": -.2}, -0.6),
+    "insult": Act({"set_boundary": .9, "clarify": .2},
+                  {"conflict": .8, "respect": -.5, "perceived_safety": -.7, "affection": -.4,
+                   "trust": -.3}, traits={"assertiveness": 1, "sensitivity": -1}),
+    "withdraw": Act({"respect_boundary": 1.0}, {"reciprocity": -.1}),
+    "boundary": Act({"respect_boundary": 1.0}, {"understanding": .4}, -0.3),
+    "promise": Act({"answer": .6, "share_feeling": .3}, {"trust": .1}),
+    "promise_kept": Act({"answer": .5, "celebrate": .4},
+                        {"trust": .9, "predictability": .5, "respect": .4}, traits={"agreeableness": 1}),
+    "promise_broken": Act({"clarify": .6, "share_feeling": .5},
+                          {"trust": -.8, "predictability": -.5, "conflict": .3},
+                          traits={"agreeableness": -1}),
+    "goodbye": Act({"respect_boundary": 1.0}),
+}
+LET_GO = ("withdraw", "boundary", "goodbye")
+
+# How much of a feeling an action lets out, and the most it may ever let out.
+EXPRESSION = {
+    "answer": (.5, .5), "clarify": (.4, .4), "explore": (.6, .6), "share_feeling": (1.0, .9),
+    "comfort": (.7, .7), "celebrate": (1.0, 1.0), "apologize": (.6, .5),
+    "make_peace": (.7, .6), "set_boundary": (.5, .4), "respect_boundary": (.2, .15),
+}
+
+UNIT = ("novelty", "relevance", "certainty", "controllability", "social_significance", "expectedness")
+SIGNED = ("goal_congruence", "their_feeling")
+CAUSES = ("self", "other", "circumstance")
+
+
+def clip(x, low=0.0, high=1.0):
+    return min(high, max(low, x))
+
+
+def halve(x, seconds, half_life):
+    return x * 0.5 ** (max(0.0, seconds) / half_life)
+
+
+def bigrams(text):
+    text = "".join(c for c in text.lower() if c.isalnum())
+    return {text[i:i + 2] for i in range(len(text) - 1)} or ({text} if text else set())
+
+
+@dataclass
+class Feeling:
+    """One event's share of one feeling."""
+    event: int
+    person: str
+    emotion: str
+    amount: float
+    since: float
+
+
+@dataclass
+class Memory:
+    id: str
+    event: int
+    person: str
+    kind: str  # said | guess | reflection
+    text: str
+    importance: float
+    emotion: float
+    confidence: float
+    time: float
+    sources: list
+    replaced_by: str | None = None
+    used: int = 0
+
+
+@dataclass
+class Relation:
+    values: dict = field(default_factory=lambda: dict(RELATION))
+    expects: float = 0.0  # how well the next exchange is expected to go
+    habits: dict = field(default_factory=dict)  # action -> learnt worth with this person
+    last_action: str | None = None
+    messages: int = 0
+    last_time: float | None = None
+
+
+class Mind:
+    def __init__(self):
+        self.time = None
+        self.feelings = []
+        self.mood = 0.0
+        self.needs = {name: 0.3 for name in NEEDS}
+        self.traits = dict(TRAITS)
+        self.relations = {}
+        self.memories = {}
+        self.spent = {}  # (day, what) -> how much it has already changed that day
+
+    # ---- time -------------------------------------------------------------
+
+    def pass_time(self, now):
+        """Let feelings fade by the time that really passed. Silence adds no feeling."""
+        if self.time is None:
+            self.time = now
+        elapsed = max(0.0, now - self.time)
+        self.time = max(self.time, now)
+        self.mood = halve(self.mood, elapsed, MOOD_HALF_LIFE)
+        for name, rate in NEEDS.items():
+            self.needs[name] = clip(self.needs[name] + rate * elapsed / DAY)
+        for relation in self.relations.values():
+            relation.values["conflict"] = halve(relation.values["conflict"], elapsed, CONFLICT_HALF_LIFE)
+        self.feelings = [f for f in self.feelings if self.strength(f) > GONE]
+
+    def strength(self, feeling):
+        linger = 1.0
+        if feeling.emotion in UNPLEASANT:
+            linger = 0.6 + self.traits["neuroticism"]
+        return halve(feeling.amount, self.time - feeling.since, HALF_LIFE[feeling.emotion] * linger)
+
+    def emotions(self, person=None):
+        """Strength of each feeling now; with `person`, only the share they caused."""
+        left = dict.fromkeys(HALF_LIFE, 1.0)
+        for f in self.feelings:
+            if person is None or f.person == person:
+                left[f.emotion] *= 1.0 - self.strength(f)
+        return {name: 1.0 - x for name, x in left.items()}
+
+    def relation(self, person):
+        return self.relations.setdefault(person, Relation())
+
+    # ---- what an event does ----------------------------------------------
+
+    def feel(self, event):
+        """Take in one message. Returns what changed."""
+        reading, person = event["reading"], event["person"]
+        act = ACTS[reading["act"]]
+        self.pass_time(event["time"])
+        relation = self.relation(person)
+        sure = reading["certainty"]
+        surprise = reading["goal_congruence"] - relation.expects
+
+        felt = self._arouse(reading, relation, surprise)
+        if reading["act"] == "apology":
+            for f in self.feelings:
+                if f.person == person and f.emotion in ("anger", "disappointment", "disgust"):
+                    f.amount *= 1.0 - 0.6 * sure
+        for emotion, amount in felt.items():
+            self.feelings.append(Feeling(event["id"], person, emotion, amount, self.time))
+        pleasant = max((felt.get(e, 0) for e in PLEASANT), default=0)
+        unpleasant = max((felt.get(e, 0) for e in UNPLEASANT), default=0)
+        self.mood = clip(self.mood + 0.15 * (pleasant - unpleasant), -1, 1)
+
+        moved = self._relate(relation, person, act, sure, surprise, len(reading["facts"]))
+        if act.verdict is not None and relation.last_action:
+            old = relation.habits.get(relation.last_action, 0.0)
+            relation.habits[relation.last_action] = old + 0.2 * sure * (act.verdict - old)
+        relation.expects += 0.2 * sure * surprise
+        for need, amount in act.eases.items():
+            self.needs[need] = clip(self.needs[need] - amount)
+        self.needs["novelty"] = clip(self.needs["novelty"] - 0.3 * reading["novelty"])
+        grown = {}
+        for trait, direction in act.traits.items():
+            goal = clip(self.traits[trait] + direction * sure * TRAIT_STEP,
+                        max(0.0, TRAITS[trait] - TRAIT_REACH), min(1.0, TRAITS[trait] + TRAIT_REACH))
+            change = self._ration(("trait", trait), goal - self.traits[trait], TRAIT_PER_DAY)
+            self.traits[trait] += change
+            if change:
+                grown[trait] = change
+        self._remember(event, max(felt.values(), default=0.0))
+        relation.messages += 1
+        relation.last_time = self.time
+        return {"felt": felt, "relation": moved, "traits": grown, "surprise": surprise}
+
+    def _arouse(self, r, relation, surprise):
+        t, bond = self.traits, relation.values
+        good = max(0.0, r["goal_congruence"]) * r["relevance"]
+        bad = max(0.0, -r["goal_congruence"]) * r["relevance"]
+        by = {cause: 1.0 if r["responsibility"] == cause else 0.0 for cause in CAUSES}
+        theirs, sure, hold = r["their_feeling"], r["certainty"], r["controllability"]
+        raw = {
+            "joy": good * (.5 + .5 * t["extraversion"]) + .4 * max(0, theirs) * t["empathy"],
+            "sadness": .6 * bad * (1 - .5 * hold) * (1 - .5 * by["other"])
+                       + .5 * max(0, -theirs) * t["empathy"] * (1 - by["other"] * bad),
+            "anger": bad * by["other"] * sure * (.4 + .6 * r["social_significance"]),
+            "fear": .7 * bad * (1 - hold) * (1 - .5 * sure),
+            "surprise": r["novelty"] * (1 - r["expectedness"]),
+            "disgust": .6 * bad * by["other"] * sure if r["act"] == "insult" else 0.0,
+            "curiosity": r["novelty"] * r["relevance"] * t["curiosity"],
+            "affection": (.7 * good + .3 * max(0, -theirs) * t["empathy"])
+                         * r["social_significance"] * (.5 + .5 * bond["affection"]),
+            "disappointment": .6 * max(0, -surprise) * r["relevance"] * (.5 + .5 * bond["trust"])
+                              * (1 - .5 * by["self"]),
+            "guilt": .9 * bad * by["self"],
+            "loneliness": .8 * bad * bond["intimacy"] if r["act"] in LET_GO else 0.0,
+            "anticipation": .5 * r["relevance"] * max(0.2, good) if r["act"] == "promise" else 0.0,
+        }
+        gain = .6 + .6 * t["sensitivity"]
+        felt = {}
+        for name, x in raw.items():
+            tint = self.mood if name in PLEASANT else -self.mood if name in UNPLEASANT else 0.0
+            x = clip(x * gain * (1 + .3 * tint), 0, .95)
+            if x > .03:
+                felt[name] = x
+        return felt
+
+    def _ration(self, what, change, per_day):
+        """Slow things stay slow: a flood in one day cannot buy trust or a new character."""
+        key = (int(self.time // DAY), what, change > 0)
+        left = per_day - self.spent.get(key, 0.0)
+        change = math.copysign(min(abs(change), max(0.0, left)), change)
+        self.spent[key] = self.spent.get(key, 0.0) + abs(change)
+        return change
+
+    def _relate(self, relation, person, act, sure, surprise, learnt):
+        wanted = dict(act.relation)
+        wanted["familiarity"] = .2
+        wanted["confidence"] = .2
+        wanted["predictability"] = wanted.get("predictability", 0) + .3 * (.3 - abs(surprise))
+        wanted["understanding"] = wanted.get("understanding", 0) + .3 * learnt
+        moved = {}
+        for name, direction in wanted.items():
+            old = relation.values[name]
+            goal = clip(old + RELATION_RATE * sure * clip(direction, -1, 1))
+            limit = RELATION_PER_DAY * (2 if direction < 0 or name == "conflict" else 1)
+            change = self._ration(("relation", person, name), goal - old, limit)
+            relation.values[name] = old + change
+            if abs(change) > 1e-9:
+                moved[name] = change
+        return moved
+
+    def _remember(self, event, emotion):
+        reading, person = event["reading"], event["person"]
+        for i, fact in enumerate(reading["facts"]):
+            new = Memory(f"{event['id']}.{i}", event["id"], person, fact["kind"], fact["text"],
+                         fact["importance"], emotion, fact["confidence"], self.time, [event["id"]])
+            self.memories[new.id] = new
+            old = self.memories.get(fact.get("replaces"))
+            if old and old.person == person and old.id != new.id:
+                old.replaced_by = new.id
+        for used in event.get("recalled", ()):
+            if used in self.memories:
+                self.memories[used].used += 1
+
+    def reflect(self, event):
+        """Keep conclusions as conclusions: never as something that happened."""
+        self.pass_time(event["time"])
+        for i, thought in enumerate(event["reading"]["thoughts"]):
+            new = Memory(f"{event['id']}.{i}", event["id"], event["person"], "reflection",
+                         thought["text"], .6, 0.0, min(.6, thought["confidence"]), self.time,
+                         thought["sources"])
+            self.memories[new.id] = new
+
+    # ---- remembering -------------------------------------------------------
+
+    def recall(self, person, text, limit=8):
+        """This person's memories only, best first."""
+        mine = [m for m in self.memories.values() if m.person == person]
+        if not mine:
+            return []
+        grams = {m.id: bigrams(m.text) for m in mine}
+        count = {}
+        for g in grams.values():
+            for x in g:
+                count[x] = count.get(x, 0) + 1
+        query = bigrams(text)
+        weight = {x: math.log(1 + len(mine) / count[x]) for x in query if x in count}
+        found = {m.id: sum(w for x, w in weight.items() if x in grams[m.id]) for m in mine}
+        best = max(found.values()) or 1.0
+
+        def score(m):
+            age = max(0.0, self.time - m.time)
+            value = (.30 * found[m.id] / best + .25 * m.importance + .20 * m.emotion
+                     + .15 * 0.5 ** (age / (30 * DAY)) + .10 * min(1.0, m.used / 5))
+            return value * (.5 if m.replaced_by else 1.0)
+
+        return sorted(mine, key=lambda m: (-score(m), m.id))[:limit]
+
+    # ---- deciding ----------------------------------------------------------
+
+    def decide(self, event):
+        """Choose what to do and how much feeling to show. Feelings push; limits hold."""
+        reading, person = event["reading"], event["person"]
+        act, relation = ACTS[reading["act"]], self.relation(person)
+        now, due, bond, t = self.emotions(), self.emotions(person), relation.values, self.traits
+        allowed = ("respect_boundary",) if reading["act"] in LET_GO else ACTIONS
+        pull = {
+            "clarify": .5 * (1 - reading["certainty"]),
+            "explore": .25 * now["curiosity"] * t["curiosity"] + .1 * self.needs["novelty"],
+            "share_feeling": .3 * bond["intimacy"] + .1 * self.needs["connection"] - .3 * bond["conflict"],
+            "comfort": .4 * t["empathy"] * max(0, -reading["their_feeling"]),
+            "celebrate": .3 * max(0, reading["their_feeling"]),
+            "apologize": .6 * due["guilt"],
+            "set_boundary": .4 * due["anger"] * t["assertiveness"],
+        }
+        scores = {}
+        for action in allowed:
+            fit = act.fit.get(action, 0.0)
+            # A feeling may choose between fitting responses, not invent an unfitting one.
+            scores[action] = (fit + pull.get(action, 0.0) + .2 * relation.habits.get(action, 0.0)
+                              if fit else 0.0)
+        if "clarify" in allowed and reading["certainty"] < .4:
+            scores["clarify"] = max(scores["clarify"], .4 + pull["clarify"])
+        action = max(allowed, key=lambda a: scores[a])
+        share, most = EXPRESSION[action]
+        show = min(most, max(now.values()) * share * (.5 + .5 * t["extraversion"]))
+        return {"action": action, "expression": round(show, 3),
+                "scores": {a: round(s, 3) for a, s in scores.items() if s}}
+
+    def acted(self, event):
+        self.relation(event["person"]).last_action = event["decision"]["action"]
+
+    def live(self, event):
+        """Take in one recorded event completely."""
+        if event["kind"] == "reflection":
+            return self.reflect(event)
+        changed = self.feel(event)
+        self.acted(event)
+        return changed

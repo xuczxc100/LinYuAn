@@ -1,6 +1,6 @@
 """考題檢查器。任何一項不過，就不准用這個世界評斷心智。
 
-    python -m lya.check
+    python -m lab.check
 """
 import json
 import sys

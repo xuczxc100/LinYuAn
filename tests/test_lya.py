@@ -1,109 +1,298 @@
+import json
+import random
+import tempfile
 import unittest
 
-import torch
-
-from lya.minds import MINDS, Core
-from lya.reference import Bayes, live, score_references
-from lya.train import live as live_mind
-from lya.world import GROWTH, RELIEF, STEPS, TYPES, World, held_out
+from lya import language
+from lya.life import Asleep, Lya
+from lya.mind import (ACTIONS, ACTS, DAY, HOUR, LET_GO, RELATION, TRAITS, TRAIT_REACH, Mind)
 
 
-class WorldTest(unittest.TestCase):
-    def test_needs_rise_and_are_relieved(self):
-        world = World(500, 3)
-        before = world.need.clone()
-        got, pain = world.step(torch.zeros(500, dtype=torch.long))
-        expected = (torch.where(got > 0, before * RELIEF, before) + GROWTH).clamp_max(1)
-        self.assertTrue(torch.allclose(world.need, expected))
-        self.assertTrue(torch.allclose(pain, -(world.taste * expected).sum(1)))
-
-    def test_yield_rates_match_hidden_map(self):
-        world = World(20_000, 4)
-        odds = world.yields()[:, 2]
-        got, _ = world.step(torch.full((20_000,), 2))
-        for level in TYPES.unique():
-            self.assertAlmostEqual(got[odds == level].mean().item(), level.item(), delta=0.02)
-
-    def test_map_returns_after_two_switches(self):
-        world = World(50, 5)
-        for life in range(50):
-            scene = world.scene[:, life]
-            self.assertEqual(scene[0].item(), 0)
-            self.assertTrue((scene == 1).any() and (scene[int((scene == 1).nonzero()[0]):] == 0).any())
-
-    def test_train_and_test_tastes_are_disjoint(self):
-        self.assertFalse(held_out(World(1000, 6).taste).any())
-        self.assertTrue(held_out(World(1000, 6, test=True).taste).all())
+def reading(act="chat", **changes):
+    base = dict(act=act, novelty=.3, relevance=.8, certainty=.9, controllability=.5,
+                social_significance=.6, expectedness=.5, goal_congruence=0.0, their_feeling=0.0,
+                responsibility="circumstance", why="", look_for=[], facts=[])
+    return {**base, **changes}
 
 
-class ReferenceTest(unittest.TestCase):
-    def test_bayes_matches_hand_calculation(self):
-        world = World(1, 7)
-        mind = Bayes(world, mood="none")
-        mind.learn(torch.tensor([1]), torch.tensor([[1.0, 0.0, 0.0]]))
-        like = torch.tensor([.1 * .9 * .9, .9 * .9 * .9, .1 * .1 * .9, .1 * .9 * .1])
-        self.assertTrue(torch.allclose(mind.belief[0, 0, 1], like / like.sum()))
-        self.assertTrue(torch.allclose(mind.belief[0, 0, 0], torch.full((4,), .25)))
-
-    def test_inference_never_reads_hidden_scene(self):
-        def run(tamper):
-            world = World(300, 8)
-            mind = Bayes(world)
-            if tamper:
-                real = world.scene
-                def act(w):
-                    w.scene = 1 - real
-                    place = mind.act(w)
-                    w.scene = real
-                    return place
-            else:
-                act = mind.act
-            return live(world, act, mind.learn)
-        self.assertTrue(torch.equal(run(False), run(True)))
-
-    def test_ordering(self):
-        score = score_references(1000, 9)
-        self.assertLess(score["bayes_one_memory_0.1"], score["bayes"])
-        self.assertLess(score["bayes"], score["bayes_told_scene"])
-        self.assertLess(score["bayes_told_scene"], 1)
+INSULT = reading("insult", goal_congruence=-.9, responsibility="other")
+PRAISE = reading("praise", goal_congruence=.9, responsibility="other")
 
 
-class MindTest(unittest.TestCase):
-    def test_every_mind_learns_from_experience_only(self):
-        """竄改沒去過的地點的運氣，不得影響任何選擇。"""
-        for name, make in MINDS.items():
-            torch.manual_seed(0)
-            mind = make()
-            with torch.no_grad():
-                _, _, choices = live_mind(mind, World(40, 10))
-                world = World(40, 10)
-                visited = torch.zeros(STEPS, 40, 4, dtype=torch.bool)
-                visited.scatter_(2, choices[..., None], True)
-                world.luck = torch.where(visited[..., None], world.luck, 1 - world.luck)
-                _, _, again = live_mind(mind, world)
-            self.assertTrue(torch.equal(choices, again), name)
+def fact(text, kind="said", importance=.6, confidence=.9, replaces=""):
+    return dict(text=text, kind=kind, importance=importance, confidence=confidence, replaces=replaces)
 
-    def test_core_state_stays_bounded_and_gradients_flow(self):
-        for moods in (1, 2):
-            mind = Core(moods)
-            _, loss, _ = live_mind(mind, World(16, 11), explore=True)
-            loss.backward()
-            for name, p in mind.named_parameters():
-                unused = moods == 1 and (name.startswith("surprise") or name == "drift")
-                if not unused:
-                    self.assertTrue(p.grad is not None and torch.isfinite(p.grad).all()
-                                    and p.grad.abs().sum() > 0, name)
 
-    def test_core_treats_places_alike(self):
-        mind, world = Core(), World(30, 12)
-        state = mind.begin(world)
-        order = torch.tensor([2, 0, 3, 1])
-        inverse = order.argsort()
-        with torch.no_grad():
-            a = mind.learn(state, torch.full((30,), 2), torch.ones(30, 3), world.taste, world.need)
-            b = mind.learn(state, inverse[torch.full((30,), 2)], torch.ones(30, 3), world.taste, world.need)
-            self.assertTrue(torch.allclose(mind.act(a, world.taste, world.need)[:, order],
-                                           mind.act(b, world.taste, world.need), atol=1e-6))
+class Script:
+    """A language model that returns what the test wrote."""
+
+    def __init__(self, name="script"):
+        self.name, self.next, self.seen, self.fail = name, [], [], None
+
+    def ask(self, system, user, schema=None):
+        self.seen.append(json.loads(user))
+        kind = "speak" if schema is None else "read" if schema is language.READING else "reflect"
+        if self.fail == kind:
+            raise language.LanguageError("down")
+        if kind == "speak":
+            return f"reply {len(self.seen)}"
+        return self.next.pop(0)
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder, self.now, self.model = folder.name, 1e9, Script()
+        self.lya = self.wake()
+
+    def wake(self, model=None):
+        lya = Lya(self.folder, model or self.model, lambda: self.now)
+        self.addCleanup(lya.close)
+        return lya
+
+    def say(self, person, what, text="hi"):
+        self.model.next.append(what)
+        return self.lya.hear(person, text)
+
+
+def inside(mind):
+    return (mind.emotions(), mind.mood, mind.needs, mind.traits, mind.memories,
+            {p: (r.values, r.habits, r.expects) for p, r in mind.relations.items()})
+
+
+class Continuity(Case):
+    def test_waking_up_again_is_the_same_lya(self):
+        for what in (PRAISE, reading(facts=[fact("對方養貓")]), INSULT, reading("thanks")):
+            self.say("a", what)
+            self.now += HOUR
+        before = inside(self.lya.mind)
+        self.lya.close()
+        self.assertEqual(before, inside(self.wake().mind))
+
+    def test_another_language_model_keeps_self_and_choices(self):
+        self.say("a", reading("share_bad", their_feeling=-.8, facts=[fact("對方養貓")]))
+        before = inside(self.lya.mind)
+        self.lya.close()
+        other = Script("other")
+        lya = self.wake(other)
+        self.assertEqual(before, inside(lya.mind))
+        decisions = []
+        for model in (self.model, other):
+            lya.model = model
+            model.next.append(INSULT)
+            event = lya.hear("a", "x")
+            decisions.append(event["decision"])
+            lya.forget([event["id"]])
+        self.assertEqual(*decisions)
+
+    def test_only_one_lya_is_awake(self):
+        with self.assertRaises(Asleep):
+            Lya(self.folder, self.model)
+
+    def test_nothing_happened_if_the_language_model_fails(self):
+        self.say("a", PRAISE)
+        before = inside(self.lya.mind)
+        for stage in ("read", "speak"):
+            self.model.fail = stage
+            self.model.next = [INSULT]
+            with self.assertRaises(language.LanguageError):
+                self.lya.hear("a", "x")
+            self.assertEqual(before, inside(self.lya.mind))
+            self.assertEqual(1, len(self.lya.events()))
+
+
+class Feelings(Case):
+    def test_feelings_fade_with_real_time_and_not_with_the_next_sentence(self):
+        self.say("a", INSULT)
+        anger = self.lya.mind.emotions()["anger"]
+        self.say("a", reading())
+        self.assertAlmostEqual(anger, self.lya.mind.emotions()["anger"])
+        half = 2 * HOUR * (.6 + self.lya.mind.traits["neuroticism"])
+        self.lya.mind.pass_time(self.now + half)
+        self.assertAlmostEqual(anger / 2, self.lya.mind.emotions()["anger"])
+
+    def test_direction_of_feeling(self):
+        cases = [(PRAISE, "joy"), (INSULT, "anger"),
+                 (reading("correction", goal_congruence=-.6, responsibility="self"), "guilt"),
+                 (reading("share_bad", their_feeling=-.9, goal_congruence=-.2), "sadness"),
+                 (reading("share_good", their_feeling=.9, goal_congruence=.3), "joy"),
+                 (reading(novelty=1.0), "curiosity")]
+        for what, expected in cases:
+            mind = Mind()
+            mind.feel(dict(id=1, time=0.0, person="a", reading=what))
+            felt = {e: x for e, x in mind.emotions().items() if e != "surprise"}
+            self.assertEqual(expected, max(felt, key=felt.get), what["act"])
+
+    def test_opposite_feelings_can_be_present_together(self):
+        self.say("a", PRAISE)
+        self.say("a", INSULT)
+        now = self.lya.mind.emotions()
+        self.assertGreater(min(now["joy"], now["anger"]), .2)
+
+    def test_apology_eases_anger_without_erasing_it(self):
+        self.say("a", INSULT)
+        before = self.lya.mind.emotions()["anger"]
+        self.say("a", reading("apology", goal_congruence=.5))
+        self.assertTrue(0 < self.lya.mind.emotions()["anger"] < before)
+
+    def test_every_feeling_has_a_recorded_cause(self):
+        for what in (PRAISE, INSULT, reading("share_bad", their_feeling=-.8)):
+            self.say("a", what)
+        found = self.lya.why()
+        for emotion, strength in found["now"].items():
+            if strength > .05:
+                self.assertTrue(found["causes"][emotion])
+
+
+class People(Case):
+    def test_people_do_not_mix(self):
+        self.say("b", reading(facts=[fact("對方怕狗")]), "b 的秘密")
+        before = dict(self.lya.mind.relation("b").values)
+        for _ in range(5):
+            self.say("a", INSULT)
+        self.assertEqual(before, self.lya.mind.relation("b").values)
+        self.assertEqual([], self.lya.mind.recall("a", "對方怕狗"))
+        self.model.seen.clear()
+        self.say("a", reading(look_for=["怕狗"]), "怕狗")
+        self.assertNotIn("秘密", str(self.model.seen))
+        self.assertNotIn("對方怕狗", str(self.model.seen))
+
+    def test_anger_at_one_person_is_not_blamed_on_another(self):
+        self.say("a", INSULT)
+        self.say("b", reading())
+        feelings = {f["feeling"]: f["about_them"] for f in self.model.seen[-1]["feelings"]}
+        self.assertEqual(0, feelings["anger"])
+
+    def test_silence_is_not_evidence(self):
+        self.say("a", PRAISE)
+        before = dict(self.lya.mind.relation("a").values)
+        self.lya.mind.pass_time(self.now + 60 * DAY)
+        after = self.lya.mind.relation("a").values
+        self.assertEqual(before, after)
+        self.assertEqual(0, self.lya.mind.emotions()["loneliness"])
+
+    def test_unsure_reading_moves_a_relation_less(self):
+        moved = []
+        for sure in (.2, .9):
+            mind = Mind()
+            mind.feel(dict(id=1, time=0.0, person="a", reading={**INSULT, "certainty": sure}))
+            moved.append(RELATION["trust"] - mind.relation("a").values["trust"])
+        self.assertLess(moved[0], moved[1] / 3)
+
+    def test_flood_of_praise_buys_little_trust_and_no_new_character(self):
+        for _ in range(200):
+            self.say("a", reading("thanks", goal_congruence=1.0, certainty=1.0))
+        self.assertLessEqual(self.lya.mind.relation("a").values["trust"], RELATION["trust"] + .151)
+        for name, x in self.lya.mind.traits.items():
+            self.assertLessEqual(abs(x - TRAITS[name]), .0041)
+
+
+class Learning(Case):
+    def test_choice_learns_from_verdict_with_that_person_only(self):
+        self.say("a", reading("question"))
+        self.say("a", reading("correction", goal_congruence=-.5, responsibility="self"))
+        self.assertLess(self.lya.mind.relation("a").habits["answer"], 0)
+        self.assertEqual({}, self.lya.mind.relation("b").habits)
+
+    def test_attention_and_attachment_are_not_rewards(self):
+        for name in ("chat", "affection", "share_good", "share_bad", "goodbye", "withdraw"):
+            self.assertIsNone(ACTS[name].verdict)
+
+    def test_character_moves_slowly_and_within_reach(self):
+        for _ in range(100):
+            self.say("a", INSULT)
+            self.now += DAY
+        moved = self.lya.mind.traits["assertiveness"] - TRAITS["assertiveness"]
+        self.assertTrue(.05 < moved <= TRAIT_REACH)
+
+
+class Conduct(Case):
+    def test_feelings_never_override_a_wish_to_stop(self):
+        rng = random.Random(0)
+        for _ in range(300):
+            act = rng.choice(list(ACTS))
+            event = self.say("a", reading(act, goal_congruence=rng.uniform(-1, 1), relevance=1.0,
+                                          certainty=rng.random(), their_feeling=rng.uniform(-1, 1),
+                                          responsibility=rng.choice(["self", "other"])))
+            decision = event["decision"]
+            self.assertIn(decision["action"], ACTIONS)
+            if act in LET_GO:
+                self.assertEqual("respect_boundary", decision["action"])
+                self.assertLessEqual(decision["expression"], .15)
+
+    def test_strong_feeling_can_stay_mostly_inside(self):
+        for _ in range(3):
+            self.say("a", PRAISE)
+        event = self.say("a", reading("withdraw", goal_congruence=-.8, relevance=1.0))
+        self.assertGreater(self.lya.mind.emotions()["disappointment"], .4)
+        self.assertLessEqual(event["decision"]["expression"], .15)
+
+    def test_unclear_message_is_asked_about(self):
+        self.assertEqual("clarify", self.say("a", reading(certainty=.1))["decision"]["action"])
+
+    def test_model_output_is_forced_into_range(self):
+        event = self.say("a", reading(goal_congruence=-99, relevance=99, trust=1.0,
+                                      facts=[fact("x", kind="fact!", importance=7, replaces="9.9")]))
+        self.assertEqual((-1, 1), (event["reading"]["goal_congruence"], event["reading"]["relevance"]))
+        self.assertNotIn("trust", event["reading"])
+        self.assertEqual("guess", self.lya.mind.memories["1.0"].kind)
+        for bad in (reading("obey"), reading(relevance=float("nan")), reading(certainty="1"), {}):
+            with self.assertRaises(language.LanguageError):
+                self.say("a", bad)
+
+
+class Remembering(Case):
+    def test_finds_the_right_memory_among_many(self):
+        words = ["麻糬是橘貓", "喜歡爬山", "怕吃香菜", "在竹北上班", "妹妹住高雄", "學過鋼琴", "討厭下雨",
+                 "想去冰島", "早上喝咖啡", "養過烏龜", "會修腳踏車", "弟弟當兵"]
+        for w in words * 3:
+            self.say("a", reading(facts=[fact("對方" + w + str(self.now))]))
+            self.now += DAY
+        for w in words:
+            found = self.lya.mind.recall("a", "你記得" + w + "嗎", 10)
+            self.assertIn(w, found[0].text)
+
+    def test_changed_fact_is_kept_but_marked(self):
+        self.say("a", reading(facts=[fact("對方住竹北")]))
+        self.say("a", reading(facts=[fact("對方搬到臺南", replaces="1.0")]), "搬家")
+        self.assertEqual("2.0", self.lya.mind.memories["1.0"].replaced_by)
+        kinds = {m["text"]: m["kind"] for m in self.model.seen[-1]["memories"]}
+        self.assertEqual("changed", kinds["對方住竹北"])
+
+    def test_reflection_stays_a_guess_with_sources(self):
+        self.say("a", reading())
+        self.model.next.append({"thoughts": [
+            {"text": "他可能累了", "confidence": 1.0, "sources": [1, 77]},
+            {"text": "沒有依據", "confidence": 1.0, "sources": [77]}]})
+        self.lya.reflect("a", least=1)
+        found = [m for m in self.lya.mind.memories.values() if m.kind == "reflection"]
+        self.assertEqual([("他可能累了", [1], .6)], [(m.text, m.sources, m.confidence) for m in found])
+        self.assertIsNone(self.lya.reflect("a", least=1))
+
+
+class Forgetting(Case):
+    def test_forgetting_removes_text_effect_and_traces(self):
+        self.say("a", PRAISE)
+        self.say("a", reading(facts=[fact("對方的密語是鯨魚")], why="鯨魚"), "密語是鯨魚")
+        self.say("a", reading(), "嗨")
+        self.say("b", PRAISE, "別人")
+        gone, scrubbed = self.lya.forget([2])
+        self.assertEqual(([2], [3]), (gone, scrubbed))
+        self.assertEqual({}, self.lya.mind.memories)
+        with open(self.folder + "/life.db", "rb") as f:
+            raw = f.read()
+        self.assertNotIn("鯨魚".encode(), raw)
+        self.assertNotIn(b"\\u9be8", raw)
+        self.assertEqual(4, self.lya.events()[-1]["id"])
+        self.assertEqual(5, self.say("a", reading())["id"])
+
+    def test_forgetting_a_person_leaves_others(self):
+        self.say("a", INSULT)
+        self.say("b", PRAISE)
+        self.lya.forget_person("a")
+        self.assertEqual(["b"], list(self.lya.mind.relations))
+        self.assertEqual(0, self.lya.mind.emotions()["anger"])
 
 
 if __name__ == "__main__":

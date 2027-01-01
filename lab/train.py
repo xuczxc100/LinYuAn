@@ -1,6 +1,6 @@
 """訓練與評分。每個模型用相同的世界、步數與目標。
 
-    python -m lya.train --mind core --seed 0
+    python -m lab.train --mind core --seed 0
 """
 import argparse
 import json

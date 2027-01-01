@@ -1,0 +1,178 @@
+"""LYA 的終端機入口。
+
+  python -m lya                     開始對話
+  python -m lya state               她現在的情緒、心境、需求與個性
+  python -m lya people              她和每個人的關係
+  python -m lya memories            她記得你什麼
+  python -m lya why [編號]          某句回覆背後的原因（預設最近一句）
+  python -m lya reflect             回想最近的對話
+  python -m lya forget 編號...      永久刪除某幾次對話和它造成的影響
+  python -m lya forget --person     永久刪除和你有關的一切
+"""
+
+import argparse
+import getpass
+import sys
+
+from .language import ClaudeCLI, LanguageError
+from .life import Asleep, Lya
+
+FEELING = {"joy": "開心", "sadness": "難過", "anger": "生氣", "fear": "害怕", "surprise": "驚訝",
+           "disgust": "反感", "curiosity": "好奇", "affection": "喜愛", "disappointment": "失望",
+           "guilt": "愧疚", "loneliness": "寂寞", "anticipation": "期待"}
+NEED = {"connection": "連結", "competence": "勝任", "respect": "被尊重", "novelty": "新鮮"}
+BOND = {"familiarity": "熟悉", "trust": "信任", "intimacy": "親密", "respect": "尊重", "affection": "喜愛",
+        "perceived_safety": "安全感", "reciprocity": "互惠", "conflict": "衝突",
+        "predictability": "可預測", "understanding": "了解", "confidence": "判斷把握"}
+TRAIT = {"openness": "開放", "conscientiousness": "盡責", "extraversion": "外向", "agreeableness": "親和",
+         "neuroticism": "情緒起伏", "curiosity": "好奇心", "independence": "獨立", "empathy": "同理",
+         "persistence": "堅持", "sensitivity": "敏感", "assertiveness": "堅定", "adaptability": "適應",
+         "risk_tolerance": "冒險"}
+ACTION = {"answer": "直接回應", "clarify": "先問清楚", "explore": "好奇追問", "share_feeling": "說出感受",
+          "comfort": "安慰", "celebrate": "一起高興", "apologize": "道歉", "make_peace": "和解",
+          "set_boundary": "劃清界線", "respect_boundary": "尊重界線"}
+KIND = {"said": "你說過", "guess": "推測", "reflection": "她的想法"}
+
+
+def bar(x, width=20):
+    return "█" * round(x * width) + "·" * (width - round(x * width))
+
+
+def show_state(lya):
+    mind = lya.mind
+    if mind.time is None:
+        return print("她還沒有任何經歷。")
+    mind.pass_time(lya.clock())
+    now = {e: x for e, x in mind.emotions().items() if x > .03}
+    print("情緒")
+    for e, x in sorted(now.items(), key=lambda p: -p[1]):
+        print(f"  {bar(x)} {x:.2f} {FEELING[e]}")
+    if not now:
+        print("  平靜")
+    print(f"心境 {mind.mood:+.2f}（-1 低落，+1 愉快）")
+    print("需求 " + "　".join(f"{NEED[n]} {x:.2f}" for n, x in mind.needs.items()))
+    print("個性 " + "　".join(f"{TRAIT[t]} {x:.3f}" for t, x in mind.traits.items()))
+
+
+def show_people(lya):
+    if lya.mind.time is not None:
+        lya.mind.pass_time(lya.clock())
+    for person, r in lya.mind.relations.items():
+        print(f"{person}（{r.messages} 則）")
+        print("  " + "　".join(f"{BOND[k]} {v:.2f}" for k, v in r.values.items()))
+
+
+def show_memories(lya, person):
+    found = [m for m in lya.mind.memories.values() if m.person == person]
+    for m in found:
+        old = "（已過時）" if m.replaced_by else ""
+        print(f"[{m.event}] {KIND[m.kind]}・把握 {m.confidence:.1f}　{m.text}{old}")
+    if not found:
+        print("還沒有關於你的記憶。")
+
+
+def show_why(lya, number, person):
+    if number is None:
+        mine = [e["id"] for e in lya.events(person) if e["kind"] == "message"]
+        number = mine[-1] if mine else None
+    found = lya.why(number) if number else None
+    if not found or found["event"]["person"] != person:
+        return print("找不到這次對話。")
+    event, reading = found["event"], found["event"]["reading"]
+    print(f"[{event['id']}] {event['person']}：{event['text']}\nLYA：{event['reply']}\n")
+    print(f"她的理解（把握 {reading['certainty']:.2f}）：{reading['why']}")
+    print("這句話引起：" + ("　".join(f"{FEELING[e]} +{x:.2f}" for e, x in found["changed"]["felt"].items()) or "沒有明顯情緒"))
+    print("關係變化：" + "　".join(f"{BOND[k]} {v:+.3f}" for k, v in found["changed"]["relation"].items()))
+    if found["changed"]["traits"]:
+        print("個性變化：" + "　".join(f"{TRAIT[k]} {v:+.4f}" for k, v in found["changed"]["traits"].items()))
+    print("當時情緒的來源：")
+    owner = {e["id"]: e["person"] for e in lya.events()}
+    for e, causes in found["causes"].items():
+        parts = [f"[{i}] {x:.2f}" if owner[i] == person else f"別的事 {x:.2f}" for i, x in causes]
+        print(f"  {FEELING[e]} {found['before'][e]:.2f}→{found['now'][e]:.2f}　" + "　".join(parts))
+    print("想起：" + ("；".join(m.text for m in found["memories"]) or "沒有"))
+    decision = event["decision"]
+    scores = sorted(decision["scores"].items(), key=lambda p: -p[1])
+    print("考慮過：" + "　".join(f"{ACTION[a]} {s:.2f}" for a, s in scores))
+    print(f"決定：{ACTION[decision['action']]}，流露程度 {decision['expression']:.2f}")
+
+
+def chat(lya, person):
+    print(f"你是 {person}。/why 看原因，/state 看狀態，/quit 離開。\n")
+    while True:
+        try:
+            text = input("你：").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if text == "/quit":
+            break
+        if text == "/why":
+            show_why(lya, None, person)
+        elif text == "/state":
+            show_state(lya)
+        elif text:
+            try:
+                print(f"LYA：{lya.hear(person, text)['reply']}\n")
+            except LanguageError as error:
+                print(f"（語言模型沒有回應，這句不算數：{error}）\n")
+    try:
+        lya.reflect(person)
+    except LanguageError:
+        pass  # she will think back next time
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="lya", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", nargs="?", default="chat",
+                        choices=["chat", "say", "state", "people", "memories", "why", "reflect", "forget"])
+    parser.add_argument("rest", nargs="*")
+    parser.add_argument("--as", dest="person", default=getpass.getuser(), help="說話的人")
+    parser.add_argument("--model", help="語言模型（預設 LYA_MODEL 或 opus）")
+    parser.add_argument("--person", dest="everything", action="store_true", help="forget：刪除這個人的一切")
+    parser.add_argument("--yes", action="store_true", help="forget：不再詢問")
+    args = parser.parse_args()
+    if args.command in ("why", "forget") and not all(x.isdigit() for x in args.rest):
+        parser.error("編號要是數字")
+    writing = args.command in ("chat", "say", "reflect", "forget")
+    try:
+        with Lya(model=ClaudeCLI(args.model), writing=writing) as lya:
+            run(lya, args)
+    except (Asleep, LanguageError) as error:
+        sys.exit(str(error))
+
+
+def run(lya, args):
+    if args.command == "chat":
+        chat(lya, args.person)
+    elif args.command == "say":
+        text = " ".join(args.rest) or sys.stdin.read()
+        print(lya.hear(args.person, text)["reply"])
+    elif args.command == "state":
+        show_state(lya)
+    elif args.command == "people":
+        show_people(lya)
+    elif args.command == "memories":
+        show_memories(lya, args.person)
+    elif args.command == "why":
+        show_why(lya, int(args.rest[0]) if args.rest else None, args.person)
+    elif args.command == "reflect":
+        thoughts = lya.reflect(args.person, least=1)
+        print("\n".join(t["text"] for t in thoughts or []) or "沒有新的想法。")
+    elif args.command == "forget":
+        mine = {e["id"]: e for e in lya.events(args.person)}
+        chosen = list(mine) if args.everything else [int(x) for x in args.rest if int(x) in mine]
+        if not chosen:
+            return print("沒有可刪除的對話。")
+        for i in chosen[:20]:
+            print(f"[{i}] {mine[i].get('text', '（她的反思）')}")
+        print(f"共 {len(chosen)} 筆，刪除後無法復原。")
+        if not args.yes and input("確定刪除？輸入 y：").strip() != "y":
+            return print("沒有刪除。")
+        gone, scrubbed = lya.forget(chosen)
+        print(f"已刪除 {len(gone)} 筆，移除 {len(scrubbed)} 句引用過它們的回覆。")
+
+
+if __name__ == "__main__":
+    main()
