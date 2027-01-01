@@ -234,7 +234,7 @@ def surprise(run):
     return run["d"][:, :-1] - run["d"][:, 1:] + GAMMA * run["v"][:, 1:] - run["v"][:, :-1]
 
 
-def learn_worth(person, seed, rounds=100, people=96, steps=40, knows_person=True, weight=None, rate=3e-3):
+def learn_worth(person, seed, rounds=100, people=96, steps=40, knows_person=True, weight=None, rate=1e-2, lessons=40, recent=20):
     """邊過日子邊從落差學習（時序差分）。一開始多嘗試，後來多照自己的判斷。"""
     torch.manual_seed(seed + 777)
     worth = Worth(knows_person=knows_person)
@@ -246,8 +246,8 @@ def learn_worth(person, seed, rounds=100, people=96, steps=40, knows_person=True
         heat = .3 * (1 - i / rounds) + .03
         with torch.no_grad():
             run = live(person, worth, Bonds(people, 20_000_000 * (seed + 1) + i), people, steps, None, heat, rng, weight)
-        kept = [*kept, run][-4:]
-        for _ in range(12):
+        kept = [*kept, run][-recent:]
+        for _ in range(lessons):
             r = kept[torch.randint(len(kept), (), generator=rng)]
             pick = torch.randint(people, (64,), generator=rng)
             s = [r[k][pick] for k in ("h", "seen", "judged", "gaps", "ahead")]
