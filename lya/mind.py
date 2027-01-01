@@ -164,7 +164,12 @@ class Memory:
 @dataclass
 class Relation:
     values: dict = field(default_factory=lambda: dict(RELATION))
-    expects: float = 0.0  # how well the next exchange is expected to go
+    expects: float = 0.0  # how well an exchange usually goes
+    usual_feeling: float = 0.0
+    usual_mistakes: float = 0.1
+    inputs: list = field(default_factory=list)  # the message at hand, as the networks see it
+    tried: dict = field(default_factory=dict)  # (kind of message, action) -> [answers seen, mistakes]
+    foresees: dict | None = None  # how the last reply is expected to be taken
     habits: dict = field(default_factory=dict)  # action -> learnt worth with this person
     last_action: str | None = None
     nudge: dict = field(default_factory=dict)  # the network's say on the message at hand
@@ -172,6 +177,15 @@ class Relation:
     last_time: float | None = None
     withdrawn_until: float = 0.0
     boundaries: list = field(default_factory=list)  # (event, their words, holding back until)
+
+
+# What she goes by when guessing how a reply will be taken: the message, what she did, the usual.
+FORESEEN = INPUTS + len(ACTIONS) + 3
+MISTAKES = ("correction", "criticism", "boundary")
+REPLY_WITHIN = 12 * HOUR  # after this, a message is no longer an answer to the last one
+CAUTION = 1.5  # what a certain mistake costs an action
+DOUBT = 2.0    # how much experience the usual rate of mistakes counts for
+SHAPES = {"lessons": (INPUTS, len(HALF_LIFE) + len(ACTIONS)), "reactions": (FORESEEN, 3)}
 
 
 class Mind:
@@ -183,10 +197,13 @@ class Mind:
         self.traits = dict(TRAITS)
         self.relations = {}
         self.memories = {}
-        self.weights = None
-        self.version = None  # which training the weights come from
         self.trained = {}  # training event -> that event
+        self.versions = {}  # part of her that is trained -> training event in use
         self.spent = {}  # what -> [(when, how much)] over the last day
+
+    def weights(self, part="lessons"):
+        version = self.versions.get(part)
+        return self.trained[version]["weights"] if version else None
 
     # ---- time -------------------------------------------------------------
 
@@ -200,6 +217,8 @@ class Mind:
                 f.since -= self.time - now
             for relation in self.relations.values():
                 relation.withdrawn_until -= self.time - now
+                if relation.foresees:
+                    relation.foresees["time"] -= self.time - now
                 relation.boundaries = [(i, words, t - self.time + now) for i, words, t in relation.boundaries]
             for m in self.memories.values():
                 m.time = min(m.time, now)
@@ -246,15 +265,19 @@ class Mind:
         self.pass_time(event["time"])
         relation = self.relation(person)
         sure = reading["certainty"]
-        surprise = reading["goal_congruence"] - relation.expects
+        told, relation.foresees = relation.foresees, None
+        if told and self.time - told["time"] > REPLY_WITHIN:
+            told = None
+        surprise = reading["goal_congruence"] - (told["guess"][1] if told else relation.expects)
 
         inputs = [1.0, *(float(reading["act"] == a) for a in ACTS), *(reading[n] for n in UNIT + SIGNED),
                   *(float(reading["responsibility"] == c) for c in CAUSES),
                   *relation.values.values(), self.mood]
+        relation.inputs = inputs
         plain = self._arouse(reading, relation, surprise)
         felt, relation.nudge = plain, dict.fromkeys(ACTIONS, 0.0)
-        if self.weights:
-            feelings, actions = network.run(self.weights, inputs, len(HALF_LIFE))
+        if self.weights():
+            feelings, actions = network.run(self.weights(), inputs, len(HALF_LIFE))
             felt = {e: network.nudged(plain.get(e, 0.0), n) for e, n in zip(HALF_LIFE, feelings)}
             felt = {e: x for e, x in felt.items() if x > .03}
             relation.nudge = dict(zip(ACTIONS, actions))
@@ -272,7 +295,15 @@ class Mind:
         if act.verdict is not None and relation.last_action:
             old = relation.habits.get(relation.last_action, 0.0)
             relation.habits[relation.last_action] = old + 0.2 * sure * (act.verdict - old)
-        relation.expects += 0.2 * sure * surprise
+        mistaken = reading["act"] in MISTAKES
+        if told:
+            seen = relation.tried.setdefault(told["situation"], [0.0, 0.0])
+            seen[0] += sure
+            seen[1] += sure * mistaken
+        rate = 0.2 * sure
+        relation.expects += rate * (reading["goal_congruence"] - relation.expects)
+        relation.usual_feeling += rate * (reading["their_feeling"] - relation.usual_feeling)
+        relation.usual_mistakes += rate / 2 * (mistaken - relation.usual_mistakes)
         for need, amount in act.eases.items():
             self.needs[need] = clip(self.needs[need] - amount)
         self.needs["novelty"] = clip(self.needs["novelty"] - 0.3 * reading["novelty"])
@@ -296,7 +327,7 @@ class Mind:
         relation.messages += 1
         relation.last_time = self.time
         return {"felt": felt, "relation": moved, "traits": grown, "surprise": surprise,
-                "plain": plain, "inputs": inputs}
+                "plain": plain, "inputs": inputs, "guessed": told["guess"] if told else None}
 
     def _arouse(self, r, relation, surprise):
         t, bond = self.traits, relation.values
@@ -443,6 +474,12 @@ class Mind:
                               if fit else 0.0)
         if "clarify" in allowed and reading["certainty"] < UNCLEAR:
             scores["clarify"] = max(scores["clarify"], .4 + pull["clarify"])
+        if relation.tried:
+            risk = {a: self.risk(relation, reading["act"], a) for a in scores}
+            least = min((risk[a] for a, s in scores.items() if s > 0), default=0.0)
+            # Something that fits stays ahead of everything that does not.
+            scores = {a: max(.05, s - CAUTION * max(0.0, risk[a] - least)) if s > 0 else s
+                      for a, s in scores.items()}
         if not plain:
             scores = {a: s + relation.nudge.get(a, 0.0) for a, s in scores.items()}
         return scores
@@ -458,8 +495,30 @@ class Mind:
         return {"action": action, "expression": round(show, 3),
                 "scores": {a: round(s, 3) for a, s in scores.items() if s}}
 
+    def foresee(self, person, action):
+        """How this person would probably take this action now."""
+        relation = self.relation(person)
+        base = [relation.usual_feeling, relation.expects, relation.usual_mistakes]
+        x = [*relation.inputs, *(float(a == action) for a in ACTIONS), *base]
+        weights = self.weights("reactions")
+        guess = network.foresee(network.raw(weights, x), base) if weights else base
+        return {"x": x, "base": base, "guess": guess}
+
+    @staticmethod
+    def risk(relation, act, action):
+        """How often this went wrong with this person, in this kind of moment.
+
+        From what really followed, not from the network: it has never seen what an
+        untried action would have led to. Something untried is simply as usual.
+        """
+        answers, mistakes = relation.tried.get((act, action), (0.0, 0.0))
+        return (mistakes + DOUBT * relation.usual_mistakes) / (answers + DOUBT)
+
     def acted(self, event):
-        self.relation(event["person"]).last_action = event["decision"]["action"]
+        relation, action = self.relation(event["person"]), event["decision"]["action"]
+        relation.last_action = action
+        relation.foresees = {**self.foresee(event["person"], action), "event": event["id"], "time": self.time,
+                              "situation": (event["reading"]["act"], action)}
 
     def live(self, event):
         """Take in one recorded event completely."""
@@ -468,13 +527,13 @@ class Mind:
         if event["kind"] == "lesson":  # counts once it is trained on
             return None
         if event["kind"] == "training":
+            part = event.get("part", "lessons")
             # Undoing names the earlier versions, newest first; a deleted one is passed over.
             if event.get("undo"):
-                self.version = next((i for i in event.get("before", ()) if i in self.trained), None)
-            elif network.sound(event["weights"], INPUTS, len(HALF_LIFE) + len(ACTIONS)):
+                self.versions[part] = next((i for i in event.get("before", ()) if i in self.trained), None)
+            elif network.sound(event["weights"], *SHAPES[part]):
                 self.trained[event["id"]] = event
-                self.version = event["id"]
-            self.weights = self.trained[self.version]["weights"] if self.version else None
+                self.versions[part] = event["id"]
             return None
         changed = self.feel(event)
         self.acted(event)

@@ -9,9 +9,11 @@ import sqlite3
 import time
 from pathlib import Path
 
-from . import language, learning
+from . import foresight, language, learning
 from .mind import ACTIONS, CORE, HALF_LIFE, Mind, bigrams
 
+TRAINERS = {"lessons": learning.train, "reactions": foresight.train}
+ENOUGH = {"lessons": 7, "reactions": 20}  # new examples before she trains by herself
 RECENT = 6  # earlier exchanges shown to the language model
 
 
@@ -57,6 +59,7 @@ class Lya:
             id INTEGER PRIMARY KEY AUTOINCREMENT, time REAL NOT NULL, kind TEXT NOT NULL,
             person TEXT NOT NULL, body TEXT NOT NULL)""")
         self.model, self.clock = model, clock
+        self.tried = {}
         self.mind = self.relive()
 
     def close(self):
@@ -204,27 +207,47 @@ class Lya:
         return self._record("lesson", about["person"], about=number, feeling=feeling,
                             strength=float(strength))
 
-    def train(self):
-        """Learn from all lessons. New weights are used only if they do better on unseen ones."""
-        using = self.mind.trained.get(self.mind.version)
-        weights, report = learning.train(self.events(), self.mind.weights,
+    def train(self, part="lessons"):
+        """Learn from lessons, or from how replies were taken. Only what proves better is used."""
+        using = self.mind.trained.get(self.mind.versions.get(part))
+        weights, report = TRAINERS[part](self.events(), self.mind.weights(part),
                                          using["learnt_from"] if using else ())
         if weights:
-            self._record("training", "", weights=weights, learnt_from=report["learnt_from"],
-                         before=self._lineage(), report=report, core=CORE)
+            learnt_from = report.pop("learnt_from")
+            self._record("training", "", part=part, weights=weights, learnt_from=learnt_from,
+                         before=self._lineage(part), report=report, core=CORE)
         return report
 
-    def _lineage(self):
+    def grow(self):
+        """Train by herself on what has gathered. Returns the reports of what was taken up."""
+        events, taken = self.events(), {}
+        for part, kind in (("lessons", "lesson"), ("reactions", "message")):
+            last = next((e for e in reversed(events)
+                         if e["kind"] == "training" and e.get("part", "lessons") == part), None)
+            if last and last.get("undo"):
+                continue  # someone did not like the result; wait until they ask
+            count = sum(e["kind"] == kind and (not last or e["id"] > last["id"]) for e in events)
+            if count - self.tried.get((part, last and last["id"]), 0) < ENOUGH[part]:
+                continue
+            self.tried[part, last and last["id"]] = count
+            report = self.train(part)
+            if report["passed"]:
+                taken[part] = report
+        return taken
+
+    def _lineage(self, part):
         """The version in use and the ones it replaced, newest first."""
-        version = self.mind.version
+        version = self.mind.versions.get(part)
         return [version, *self.mind.trained[version].get("before", ())] if version else []
 
     def untrain(self):
-        """Go back to the weights before the last training."""
-        if not self.mind.version:
-            return False
-        self._record("training", "", undo=True, before=self._lineage()[1:], learnt_from=[])
-        return True
+        """Go back to before the last training in use. Returns which part it was."""
+        using = {version: part for part, version in self.mind.versions.items() if version}
+        if not using:
+            return None
+        part = using[max(using)]
+        self._record("training", "", part=part, undo=True, before=self._lineage(part)[1:], learnt_from=[])
+        return part
 
     # ---- looking inside --------------------------------------------------------
 

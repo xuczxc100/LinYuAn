@@ -8,8 +8,9 @@
   python -m lya reflect             回想最近的對話
   python -m lya teach 編號 安慰      告訴她那次怎樣回應比較好
   python -m lya teach 編號 難過 0.6  告訴她那次某種情緒該有多強
-  python -m lya train               用教過的例子訓練權重，沒看過的例子也變好才換上
-  python -m lya train --undo        退回上一版權重
+  python -m lya train               用教過的例子和你的反應訓練，沒看過的例子也變好才換上
+  python -m lya train --undo        退回上一次訓練
+  python -m lya progress            她猜你的反應猜得準不準
   python -m lya forget 編號...      永久刪除某幾次對話和它造成的影響
   python -m lya forget --person     永久刪除和你有關的一切
 """
@@ -20,6 +21,7 @@ import getpass
 import sqlite3
 import sys
 
+from .foresight import collect, miss, outcome
 from .language import ClaudeCLI, LanguageError
 from .learning import LEAST
 from .life import Asleep, Lya, named
@@ -101,6 +103,10 @@ def show_why(lya, number, person):
     event, reading = found["event"], found["event"]["reading"]
     print(f"[{event['id']}] {event['person']}：{event['text']}\nLYA：{event['reply']}\n")
     print(f"她的理解（把握 {reading['certainty']:.2f}）：{reading['why']}")
+    if found["changed"]["guessed"]:
+        for name, (feeling, goal, mistake) in (("她原本猜", found["changed"]["guessed"]),
+                                               ("實際上", outcome(reading))):
+            print(f"{name}：你的心情 {feeling:+.2f}　順心程度 {goal:+.2f}　她出錯 {mistake:.0%}")
     plain, felt = found["changed"]["plain"], found["changed"]["felt"]
     learnt = {e: felt.get(e, 0) - plain.get(e, 0) for e in {*plain, *felt}}
     if any(abs(x) > .02 for x in learnt.values()):
@@ -144,6 +150,43 @@ def teach(lya, person, number, words):
                          + "，例如「難過 0.6」")
     count = len({e["about"] for e in lya.events() if e["kind"] == "lesson"})
     print(f"記下了。目前教過 {count} 次對話，{LEAST} 次以上可以執行 train。")
+
+
+def show_foresight(report):
+    if "needed" in report:
+        return print(f"她看過 {report['exchanges']} 次你的反應，要 {report['needed']} 次才夠訓練。")
+    if report.get("nothing_new"):
+        return print("上次訓練後還沒有新的反應可以比較。")
+    print(f"從 {report['exchanges']} 次反應學習，用之後的 {report['fresh']} 次檢查：")
+    print(f"  猜測誤差 {report['before']:.3f} → {report['after']:.3f}，"
+          f"{report['better']} 次變準，{report['worse']} 次變差")
+    print("她變得更會猜你的反應，已換上。" if report["passed"] else "證據還不夠說明真的變準，維持原樣。")
+
+
+def show_progress(lya, person):
+    last = {part: version for part, version in lya.mind.versions.items() if version}
+    print("教學訓練：" + ("使用中" if "lessons" in last else "還沒有"))
+    print("反應預測訓練：" + ("使用中" if "reactions" in last else "還沒有"))
+    mine = {e["id"] for e in lya.events(person, kind="message")}
+    misses = [miss(p["guess"], p["want"]) for p in collect(lya.events()) if p["ids"][1] in mine]
+    if not misses:
+        return print("還沒有可以對答案的猜測。")
+    for name, some in (("最早", misses[:30]), ("最近", misses[-30:])):
+        print(f"{name} {len(some)} 次猜你的反應，平均差 {sum(some) / len(some):.2f}（0 是全中，1 是全錯）")
+
+
+def train(lya):
+    show_training(lya.train("lessons"))
+    print()
+    show_foresight(lya.train("reactions"))
+
+
+def untrain(lya):
+    part = lya.untrain()
+    if not part:
+        return print("目前沒有訓練過的權重。")
+    what = "教學" if part == "lessons" else "反應預測"
+    print(f"已退回{what}的上一版。這部分不會再自動訓練，直到你下次執行 train 而且通過。")
 
 
 def show_training(report):
@@ -230,7 +273,8 @@ def main():
     parser = argparse.ArgumentParser(prog="lya", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", nargs="?", default="chat",
-                        choices=["chat", "say", "state", "people", "memories", "why", "reflect", "teach", "train", "forget"])
+                        choices=["chat", "say", "state", "people", "memories", "why", "reflect", "teach", "train", "progress",
+                                 "forget"])
     parser.add_argument("rest", nargs="*")
     parser.add_argument("--as", dest="person", default=getpass.getuser(), help="說話的人")
     parser.add_argument("--model", help="語言模型（預設 LYA_MODEL 或 opus）")
@@ -273,9 +317,11 @@ def run(lya, args):
         teach(lya, args.person, number, args.rest[number is not None:])
     elif args.command == "train":
         if args.undo:
-            print("已退回上一版權重。" if lya.untrain() else "目前沒有訓練過的權重。")
+            untrain(lya)
         else:
-            show_training(lya.train())
+            train(lya)
+    elif args.command == "progress":
+        show_progress(lya, args.person)
     elif args.command == "forget":
         numbers = chosen(lya, args.person, [int(x) for x in args.rest], args.everything)
         if not numbers:

@@ -78,10 +78,10 @@ def error(sample, weights):
     return sum(parts) / len(parts)
 
 
-def compare(old, new):
+def compare(old, new, margin=.02):
     """Judge message by message, so that a few large gains cannot hide many losses."""
-    better = sum(a - b > .02 for a, b in zip(old, new))
-    worse = sum(b - a > .02 for a, b in zip(old, new))
+    better = sum(a - b > margin for a, b in zip(old, new))
+    worse = sum(b - a > margin for a, b in zip(old, new))
     return {"before": round(sum(old) / len(old), 3), "after": round(sum(new) / len(new), 3),
             "better": better, "worse": worse,
             "passed": bool(better + worse) and _luck(better, better + worse) < CHANCE and sum(new) < sum(old)}
@@ -101,7 +101,8 @@ def train(events, current=None, known=()):
     calm = [*reminders, *ordinary(a for a in ACTS if a not in {s["act"] for s in taught})]
 
     def fit(samples):
-        return network.fit([*samples, *calm], INPUTS, len(FEELINGS), len(ACTIONS))
+        return network.fit([*samples, *calm], INPUTS, len(FEELINGS) + len(ACTIONS),
+                           lambda s, out: network.toward_lessons(s, out, len(FEELINGS)))
 
     unseen = [0.0] * len(taught)
     for fold in range(FOLDS):

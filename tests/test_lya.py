@@ -10,7 +10,7 @@ import unittest
 
 from unittest import mock
 
-from lya import __main__ as cli, language, telegram
+from lya import __main__ as cli, foresight, language, telegram
 from lya.life import Asleep, Lya
 from lya.mind import (ACTIONS, ACTS, DAY, HOUR, INPUTS, LET_GO, RELATION, TRAITS, TRAIT_REACH, Mind)
 
@@ -540,32 +540,32 @@ class Training(Case):
         self.say("a", reading("boundary", stop_asking=True))
         self.assertNotEqual("explore", self.say("a", trouble)["decision"]["action"])
 
-        weights = self.lya.mind.weights
+        weights = self.lya.mind.weights()
         self.assertTrue(self.lya.untrain())
-        self.assertIsNone(self.lya.mind.weights)
+        self.assertIsNone(self.lya.mind.weights())
         self.assertFalse(self.lya.untrain())
         self.assertIsNotNone(weights)
 
     def train_by_hand(self, value, learnt_from=()):
         weights = {"in": [[value] * INPUTS for _ in range(8)], "out": [[value] * 9 for _ in range(22)]}
         return self.lya._record("training", "", weights=weights, learnt_from=list(learnt_from),
-                                before=self.lya._lineage())["id"]
+                                before=self.lya._lineage("lessons"))["id"]
 
     def test_undo_finds_the_right_version_even_after_deletions(self):
         events = [self.say("a", reading()) for _ in range(3)]
         lessons = [self.lya.teach("a", e["id"], action="explore")["id"] for e in events]
         one, two = self.train_by_hand(.1, lessons[:1]), self.train_by_hand(.2, lessons[1:2])
         self.lya.untrain()
-        self.assertEqual(one, self.lya.mind.version)
+        self.assertEqual(one, self.lya.mind.versions["lessons"])
         three = self.train_by_hand(.3, lessons[2:])
-        self.assertEqual(three, self.lya.mind.version)
+        self.assertEqual(three, self.lya.mind.versions["lessons"])
         self.lya.forget([events[1]["id"]])
-        self.assertEqual(three, self.lya.mind.version)
+        self.assertEqual(three, self.lya.mind.versions["lessons"])
         self.assertNotIn(two, self.lya.mind.trained)
         self.lya.untrain()
-        self.assertEqual(one, self.lya.mind.version)
+        self.assertEqual(one, self.lya.mind.versions["lessons"])
         self.lya.forget([events[0]["id"]])
-        self.assertIsNone(self.lya.mind.version)
+        self.assertIsNone(self.lya.mind.versions["lessons"])
         self.assertFalse(self.lya.untrain())
 
     def test_trainings_recorded_without_ancestors_still_work(self):
@@ -573,13 +573,13 @@ class Training(Case):
         self.lya._record("training", "", weights=weights, learnt_from=[])
         self.assertTrue(self.lya.untrain())
         self.lya._record("training", "", weights=None, learnt_from=[], undo=True)
-        self.assertIsNone(self.lya.relive().weights)
+        self.assertIsNone(self.lya.relive().weights())
 
     def test_damaged_weights_are_left_out(self):
         for weights in ({"in": [[float("nan")] * INPUTS] * 8, "out": [[.1] * 9] * 22},
                         {"in": [[.1] * 3] * 8, "out": [[.1] * 9] * 22}):
             self.lya._record("training", "", weights=weights, learnt_from=[], before=[])
-            self.assertIsNone(self.lya.mind.weights)
+            self.assertIsNone(self.lya.mind.weights())
         self.say("a", reading())
 
     def test_teaching_does_not_push_the_conversation_out_of_view(self):
@@ -591,7 +591,7 @@ class Training(Case):
 
     def test_cannot_be_trained_to_question_someone_who_asked_not_to_be(self):
         self.train_by_hand(0.0)
-        self.lya.mind.weights["out"][12 + ACTIONS.index("clarify")][-1] = 9.0
+        self.lya.mind.weights()["out"][12 + ACTIONS.index("clarify")][-1] = 9.0
         self.assertEqual("clarify", self.say("a", reading())["decision"]["action"])
         self.say("a", reading("boundary", stop_asking=True), "不要問我問題")
         self.assertEqual("answer", self.say("a", reading())["decision"]["action"])
@@ -631,7 +631,7 @@ class Training(Case):
             self.lya.teach("a", event["id"], action=rng.choice(["answer", "explore", "share_feeling", "comfort"]))
         report = self.lya.train()
         self.assertFalse(report["passed"], report)
-        self.assertIsNone(self.lya.mind.weights)
+        self.assertIsNone(self.lya.mind.weights())
 
     def test_too_few_lessons_do_not_train(self):
         self.teach_taste(6, random.Random(0))
@@ -643,7 +643,7 @@ class Training(Case):
         other = self.say("b", reading())
         self.train_by_hand(.1, [lesson["id"]])
         self.lya.forget([event["id"]])
-        self.assertIsNone(self.lya.mind.weights)
+        self.assertIsNone(self.lya.mind.weights())
         self.assertEqual([other["id"]], [e["id"] for e in self.lya.events()])
 
     def test_cannot_be_taught_to_push_or_by_someone_else(self):
@@ -661,6 +661,84 @@ class Training(Case):
                 self.assertLessEqual(event["decision"]["expression"], .15)
         for x in self.lya.mind.emotions().values():
             self.assertTrue(0 <= x <= 1)
+
+
+class Foresight(Case):
+    """Guessing how a reply will be taken, and learning from how it really was."""
+
+    def live_with(self, count, rng=None):
+        """Someone who criticises being comforted; or, given dice, someone without a pattern."""
+        last, actions = None, []
+        for _ in range(count):
+            if rng:
+                what = reading(rng.choice(["chat", "share_bad", "question", "correction", "share_good"]),
+                               their_feeling=rng.uniform(-1, 1), goal_congruence=rng.uniform(-1, 1))
+            elif last == ("share_bad", "comfort"):
+                what = reading("criticism", their_feeling=-.5, goal_congruence=-.5)
+            elif last and last[0] == "chat":
+                what = reading("share_bad", their_feeling=-.7, goal_congruence=-.1)
+            else:
+                what = reading(their_feeling=.3, goal_congruence=.3)
+            last = (what["act"], self.say("a", what)["decision"]["action"])
+            if last[0] == "share_bad":
+                actions.append(last[1])
+            self.now += HOUR / 6
+        return actions
+
+    def test_learns_what_follows_and_stops_what_goes_wrong(self):
+        actions = self.live_with(80)
+        self.assertEqual("comfort", actions[0])
+        self.assertNotIn("comfort", actions[10:])
+        before = inside(self.lya.mind)
+        taken = self.lya.grow()
+        self.assertEqual(["reactions"], list(taken))
+        self.assertLess(taken["reactions"]["after"], taken["reactions"]["before"] / 2)
+        self.assertEqual(before, inside(self.lya.mind))
+        self.assertEqual({}, self.lya.grow())  # nothing new to practise on
+        self.say("b", reading("share_bad", their_feeling=-.7))
+        self.assertEqual("comfort", self.lya.events()[-1]["decision"]["action"])  # b is not a
+
+        self.say("a", reading("share_bad", their_feeling=-.7))
+        now, guess = inside(self.lya.mind), self.lya.mind.relations["a"].foresees
+        self.lya.close()
+        self.lya = self.wake()
+        self.assertEqual((now, guess), (inside(self.lya.mind), self.lya.mind.relations["a"].foresees))
+
+    def test_reactions_without_a_pattern_are_not_adopted(self):
+        self.live_with(100, random.Random(3))
+        self.assertEqual({}, self.lya.grow())
+        self.assertIsNone(self.lya.mind.weights("reactions"))
+
+    def test_undo_waits_until_asked(self):
+        self.live_with(60)
+        self.assertTrue(self.lya.grow())
+        self.assertEqual("reactions", self.lya.untrain())
+        self.assertIsNone(self.lya.mind.weights("reactions"))
+        self.live_with(40)
+        self.assertEqual({}, self.lya.grow())
+        self.assertTrue(self.lya.train("reactions")["passed"])
+
+    def test_forgetting_an_exchange_removes_weights_that_learnt_it(self):
+        self.live_with(60)
+        self.assertTrue(self.lya.grow())
+        self.lya.forget([self.lya.events(kind="message")[5]["id"]])
+        self.assertIsNone(self.lya.mind.weights("reactions"))
+
+    def test_only_real_mistakes_count_and_late_messages_are_no_answer(self):
+        for act, wrong in (("withdraw", 0), ("chat", 0), ("correction", 1), ("criticism", 1), ("boundary", 1)):
+            self.assertEqual(wrong, foresight.outcome(reading(act))[2], act)
+        self.say("a", reading("share_bad"))
+        self.now += DAY
+        self.say("a", reading("criticism"))
+        self.assertIsNone(self.lya.why()["changed"]["guessed"])
+        self.assertEqual({}, self.lya.mind.relations["a"].tried)
+        self.assertEqual([], foresight.collect(self.lya.events()))
+
+    def test_past_mistakes_never_outrank_a_wish_to_stop(self):
+        for _ in range(6):
+            self.say("a", reading("withdraw"))
+            self.say("a", reading("criticism"))
+        self.assertEqual("respect_boundary", self.say("a", reading("withdraw"))["decision"]["action"])
 
 
 class FakeApi:
@@ -727,6 +805,17 @@ class Telegram(Case):
         self.assertEqual(4, len(self.lya.events()))
         self.assertIn("已刪除 3 筆", self.write("/forget 全部 確定"))
         self.assertEqual(["b"], [e["person"] for e in self.lya.events()])
+
+    def test_practises_when_it_is_quiet_and_says_so(self):
+        self.model.next.append(reading())
+        self.write("嗨")
+        report = {"passed": True, "before": .2, "after": .1}
+        with (mock.patch.object(telegram, "QUIET", -1), mock.patch.object(self.lya, "reflect"),
+              mock.patch.object(self.lya, "grow", return_value={"reactions": report})):
+            self.post.think_back()
+        self.assertEqual(7, self.post.outbox[0][0])
+        self.assertIn("/undo", self.post.outbox[0][1])
+        self.assertIn("反應", self.write("/progress"))
 
     def test_trouble_is_told_and_counts_for_nothing(self):
         self.model.fail = "read"

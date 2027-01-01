@@ -14,7 +14,19 @@ import random
 HIDDEN = 8
 FEELING_REACH, ACTION_REACH = 2.5, 0.8  # in log-odds, and on the scale of action scores
 SHARPNESS = 6.0  # how score differences turn into preferences while training
+CHANCE_REACH = 3.0
 FLOOR = 0.02
+
+
+def raw(w, x):
+    """Plain outputs, each between -1 and 1."""
+    return _forward(w, sparse(x))[1]
+
+
+def foresee(out, base):
+    """A guess at someone's feeling, how well it goes and the chance of a mistake."""
+    return [min(1.0, max(-1.0, base[0] + out[0])), min(1.0, max(-1.0, base[1] + out[1])),
+            squash(log_odds(base[2]) + CHANCE_REACH * out[2])]
 
 
 def sound(w, inputs, outputs):
@@ -56,16 +68,11 @@ def sparse(x):
     return [(i, v) for i, v in enumerate(x) if v]
 
 
-def fit(samples, inputs, feelings, actions, rounds=120, rate=.03, decay=2e-4, seed=0):
-    """Train on samples of {x, felt, want_felt, scores, want_action, weight}.
-
-    want_felt maps a feeling's index to its taught strength. scores maps each permitted
-    action's index to its hand-set score. A sample that teaches nothing asks the network
-    to stay out of the way.
-    """
+def fit(samples, inputs, outputs, pull, rounds=120, rate=.03, decay=2e-4, seed=0):
+    """Train on samples of {x, weight, ...}; pull(sample, out) says which way each output is off."""
     rng = random.Random(seed)
     w = {"in": [[rng.gauss(0, .3) for _ in range(inputs)] for _ in range(HIDDEN)],
-         "out": [[0.0] * (HIDDEN + 1) for _ in range(feelings + actions)]}
+         "out": [[0.0] * (HIDDEN + 1) for _ in range(outputs)]}
     rows = [*w["in"], *w["out"]]
     first = [[0.0] * len(r) for r in rows]
     second = [[0.0] * len(r) for r in rows]
@@ -78,9 +85,8 @@ def fit(samples, inputs, feelings, actions, rounds=120, rate=.03, decay=2e-4, se
             slope = [[decay * v * len(batch) for v in r] for r in rows]
             for s in batch:
                 hidden, out = _forward(w, s["x"])
-                pull = _pull(s, out, feelings)  # d loss / d out, before the last tanh
                 back = [0.0] * HIDDEN
-                for k, p in pull.items():
+                for k, p in pull(s, out).items():  # d loss / d out, before the last tanh
                     p *= s["weight"] * (1 - out[k] ** 2)
                     row, grad = w["out"][k], slope[HIDDEN + k]
                     for j in range(HIDDEN):
@@ -102,7 +108,13 @@ def fit(samples, inputs, feelings, actions, rounds=120, rate=.03, decay=2e-4, se
     return {part: [[round(v, 5) for v in row] for row in w[part]] for part in w}
 
 
-def _pull(s, out, feelings):
+def toward_lessons(s, out, feelings):
+    """For samples of {felt, want_felt, scores, want_action}.
+
+    want_felt maps a feeling's index to its taught strength. scores maps each permitted
+    action's index to its hand-set score. A sample that teaches nothing asks the network
+    to stay out of the way.
+    """
     if not s["want_felt"] and s["want_action"] is None:
         return {k: 2 * o for k, o in enumerate(out)}
     pull = {}

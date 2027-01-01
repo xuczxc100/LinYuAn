@@ -31,10 +31,17 @@ HELP = """直接跟我說話就好。
 /relation 我和你的關係
 /teach 安慰　剛才怎樣回應比較好
 /teach 難過 0.6　剛才某種情緒該有多強
-/train 用教過的例子訓練
-/undo 退回上一版權重
+/progress 我猜你的反應猜得準不準
+/train 馬上訓練（平常我會自己練）
+/undo 退回上一次訓練
 /forget 3　忘記第 3 次對話（/why 看得到編號）
 /forget 全部　忘記和你有關的一切"""
+
+
+GROWN = {
+    "lessons": "（我把你教我的練起來了：沒看過的例子，誤差從 {before:.2f} 降到 {after:.2f}。）",
+    "reactions": "（我練習了猜你的反應，變準了：誤差從 {before:.3f} 降到 {after:.3f}。）",
+}
 
 
 class Refused(RuntimeError):
@@ -109,9 +116,11 @@ def command(lya, person, text, listed):
         number = int(words.pop(0)) if words and words[0].isdecimal() else None
         return printed(terminal.teach, lya, person, number, words)
     if name == "/train":
-        return printed(terminal.show_training, lya.train())
+        return printed(terminal.train, lya)
+    if name == "/progress":
+        return printed(terminal.show_progress, lya, person)
     if name == "/undo":
-        return "已退回上一版權重。" if lya.untrain() else "目前沒有訓練過的權重。"
+        return printed(terminal.untrain, lya)
     if name == "/forget":
         sure = words[-1:] == ["確定"]
         words = words[:-1] if sure else words
@@ -197,11 +206,16 @@ class Post:
         self.outbox += [(chat["id"], part) for part in pieces(reply)]
 
     def think_back(self):
+        """After a quiet while: reflect, practise, and say so if something changed."""
         for person, when in list(self.last.items()):
             if time.monotonic() - when > QUIET:
                 del self.last[person]
                 with contextlib.suppress(LanguageError, ValueError, sqlite3.Error, OSError):
                     self.lya.reflect(person)
+                with contextlib.suppress(ValueError, sqlite3.Error, OSError):
+                    if taken := self.lya.grow():
+                        told = [GROWN[part].format(**report) for part, report in taken.items()]
+                        self.outbox.append((int(person), "\n".join([*told, "不喜歡的話可以用 /undo 退回。"])))
 
 
 def main():
