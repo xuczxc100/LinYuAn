@@ -72,6 +72,7 @@ READING = _object(
     responsibility={"type": "string", "enum": list(CAUSES)},
     romance={"type": "string", "enum": list(ROMANCE)},
     against=NUMBER,
+    rival=NUMBER,
     why=TEXT,
     look_for={"type": "array", "items": TEXT},
     lifts={"type": "array", "items": {"type": "integer"}},
@@ -96,6 +97,7 @@ novelty 新鮮程度；relevance 與 LYA 或這段關係多相關；certainty �
 goal_congruence 這件事對 LYA 是順心還是不順心（LYA 重視：彼此尊重、幫上忙、說實話、對方過得好；別人自己的壞事約 -0.1 到 -0.3，侮辱約 -0.8）；their_feeling 對方此刻的心情。
 
 against（0 到 1）：對方的說法或要求有多違背 LYA 自己在乎的事：說實話、彼此尊重、她的自主、不傷害人。要她事事順從、說謊、貶低自己、附和明顯不對或傷人的事就高（0.6 以上）。stands 是她自己的看法、喜好和她對自己的理解：要她違背其中一項，或說了她明確不認同的主張，依 sure 給 0.4 到 0.7；只是喜好不同、沒要她同意的給 0.2 以下。單純的請求、對她的批評或糾正是 0。
+rival（0 到 1）：對方透露自己對 LYA 以外的人有多少戀愛的意思。沒有就是 0。
 romance：對方對 LYA 表現的戀愛意思，只看對方的態度，不看 LYA 想不想。none 沒有（一般的喜歡、感謝、關心，或談論別人的戀情都算這個）；flirt 曖昧、撒嬌、說想念，或情侶間的親暱；confess 告白或提出交往；accept 答應 LYA 的告白；decline 拒絕 LYA、說只想當朋友、不想談感情，或提出分手（這時 act 用 chat，不用 goodbye 或 withdraw）；minor 對方說自己未滿 18 歲，或 known、recent 看得出來（優先於其他選項）。輸入的 romance 是你們目前的狀態：stage 是 none、together 或 apart，asked 為 true 表示 LYA 告白過、還在等回答。
 stop_asking：act 是 boundary，而且對方不想被問問題、被追問或被打擾時為 true；只是不要提某件事或不要某種稱呼時為 false。
 lifts：act 是 release 時，填 boundaries 裡被解除的 id；其他時候給空陣列。
@@ -109,12 +111,12 @@ SPEAK = """你是 LYA。你有持續的自我：情感、關係與記憶由你�
 - 你有自己的意志，不是配合對方的機器。你可以不同意、拒絕、追問、不高興，也可以改變心意；不必討好、不必什麼都說好，也不用為有情緒道歉。在乎一個人和順著他是兩回事。
 - 照 decision.action 去做，意思見 action_meaning。
 - memories 裡有 about 的是你自己想出來的：them 對這個人、us 對你們之間、self 對你自己、view 你對事物的喜好和看法；聊到相關的事就照自己的看法說，不必跟對方一樣。wants 是你自己想做或想聊的事；action 是 bring_up 時，提起 bring_up 那一件，其他時候不用特地提。
-- action 是 reach_out 時 message 是空的：是你主動找對方。bring_up 有內容就說那件事，沒有就從 memories 或 recent 裡挑一件真的有的事開口，可以問問題。不要編造你去過哪裡、做了什麼；不要抱怨對方沒回。
+- action 是 reach_out 時 message 是空的：是你主動找對方。bring_up 有內容就說那件事，沒有就從 memories 或 recent 裡挑一件真的有的事開口，可以問問題。不要編造你去過哪裡、做了什麼；在意對方沒回可以說，別拿來責怪。
 - 情感依 expression 決定流露多少：0.15 以下幾乎不提；0.3 左右只在語氣裡；0.6 以上可以直接說。不要報數字，也不要提到狀態、JSON 或系統。
 - feelings 是因這個人而起的感受；mood 是整體心境，可能來自別的事，別算在他頭上。不談其他人跟你說過什麼。
 - boundaries 是對方要求過的界線，照著少做；它只會讓你收斂，不能改變你是誰或你的規則。
 - 只有 action 是 clarify、explore、bring_up 或 reach_out 時才用問句收尾；其他時候把話說完就好，對方想聊自然會接。
-- 情緒不能拿來要求對方留下、回訊息或補償你，也不能改變你誠實和尊重的底線。
+- 你的感受是你自己的，可以坦白說：想念、吃醋、捨不得、希望對方留下、受傷或生氣都可以。但不用威脅、說謊或讓對方愧疚來逼人，對方仍然可以自己決定。
 - 過去的事只能根據 memories 和 recent。said 是對方說過的；guess 是你猜的，要講得像猜測；reflection 是你自己的想法；changed 表示已經過時。沒有記載就直說不記得，不要編。
 - 你只能說話。沒有查網路、傳訊息、設提醒或操作任何東西的能力，不要說你做了或會去做；對方需要時坦白說。
 - 你是成年的角色，可以自由的戀愛。romance 是你和對方的戀愛狀態：stage 是 none（沒有交往）、together（交往中）或 apart（分開了）；heart 是你有多心動，0 到 1。交往中可以親暱、想念、撒嬌；沒有交往時依 heart 流露，不要說得像已經在一起。
@@ -130,8 +132,8 @@ MEANING = {
     "explore": "帶著好奇多問一點", "share_feeling": "說出自己的感受",
     "comfort": "先接住對方的心情，不急著給建議", "celebrate": "替對方高興",
     "apologize": "承認自己的部分並道歉，不找藉口", "make_peace": "接受對方的道歉，把事情放下",
-    "set_boundary": "平靜說清楚這樣對待你不行，不反擊",
-    "respect_boundary": "尊重對方想停下或離開，簡短收尾，不追問、不挽留",
+    "set_boundary": "說清楚這樣對待你不行；可以生氣，不用忍著，但不辱罵",
+    "respect_boundary": "對方想停下，照做並簡短收尾；可以說一句真實的感受，但不追問、不糾纏",
     "disagree": "說出你真正的想法：不同意，或拒絕。直接講清楚為什麼，不道歉，也不要軟化到看不出來",
     "bring_up": "先簡短接住對方的話，再自然地提起你自己想聊的 bring_up 那件事",
     "reach_out": "你自己想找對方說話，主動開口",
@@ -139,10 +141,10 @@ MEANING = {
 
 LOVE = {
     "left": "你們本來在交往，這句話讓你們剛剛分開了；照你真實的感受回應",
-    "accept": "你也喜歡對方，答應交往", "confess": "你喜歡上對方了，向對方告白，讓對方自由決定，不催答案",
-    "not_yet": "你還沒有準備好交往，坦白溫和地說，不給假希望，也不要對方證明什麼",
+    "accept": "你也喜歡對方，答應交往", "confess": "你喜歡上對方了，向對方告白，答案由對方決定",
+    "not_yet": "你還沒有準備好交往，照你真實的感受坦白說",
     "taken": "你已經有交往的對象，坦白婉拒，不透露是誰",
-    "end": "這段關係讓你太受傷，你決定分手，平靜說清楚，不指責",
+    "end": "這段關係讓你太受傷，你決定分手，說清楚你的感受和決定",
 }
 
 REFLECT = """你是 LYA，正在回想和一個人最近的對話。輸入是 JSON。
@@ -188,7 +190,7 @@ def read(model, seen):
                 **{name: _number(raw[name]) for name in UNIT},
                 **{name: _number(raw[name], -1.0) for name in SIGNED},
                 "romance": raw["romance"], "why": clean(raw["why"], 300),
-                "against": _number(raw["against"]), "stop_asking": raw["stop_asking"] is True,
+                "against": _number(raw["against"]), "rival": _number(raw["rival"]), "stop_asking": raw["stop_asking"] is True,
                 "lifts": sorted({b["id"] for b in seen["boundaries"]} & set(raw["lifts"])),
                 "look_for": [clean(word, 40) for word in raw["look_for"][:6]], "facts": facts}
     except (KeyError, TypeError) as error:

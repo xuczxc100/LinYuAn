@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from . import foresight, language, learning
-from .mind import ACTIONS, CORE, HALF_LIFE, Mind, bigrams
+from .mind import ACTIONS, COMMON, CORE, HALF_LIFE, Mind, bigrams
 
 TRAINERS = {"lessons": learning.train, "reactions": foresight.train}
 ENOUGH = {"lessons": 7, "reactions": 20}  # new examples before she trains by herself
@@ -320,8 +320,10 @@ class Lya:
                 continue
             mind.pass_time(event["time"])
             before = mind.emotions() if mind.time else dict.fromkeys(mind.emotions(), 0.0)
+            before["longing"] = mind.emotions(event["person"])["longing"]  # missing others is not about them
             changed = mind.live(event)
             now = mind.emotions()
+            now["longing"] = mind.emotions(event["person"])["longing"]
             found = {"event": event, "changed": changed, "before": before, "now": now,
                      "causes": {e: sorted(((f.event, mind.strength(f)) for f in mind.feelings
                                            if f.emotion == e), key=lambda c: -c[1])[:3]
@@ -408,11 +410,6 @@ class Lya:
 
 
 REMOVED = "（引用過已刪除的內容，已移除）"
-# Word pairs so usual that sharing one says nothing.
-COMMON = set().union(*map(bigrams, """我們 你們 他們 自己 今天 明天 昨天 現在 最近 以前 之前 之後 時候 有時 每天
-    喜歡 討厭 覺得 想要 不想 不要 不是 不會 不能 沒有 還有 可以 可能 應該 需要 知道 因為 所以 但是 如果 雖然 而且 或是
-    什麼 怎麼 為什麼 這個 那個 這樣 那樣 一個 一下 一點 有點 很多 非常 真的 已經 還是 就是 都是 也是 只是 開始 剛剛
-    我在 我是 我的 我有 我想 我要 你的 你是 在做 事情 東西 名字 名叫 希望 計畫 打算""".split()))
 
 
 def _body(event):

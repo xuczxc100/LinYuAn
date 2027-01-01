@@ -30,7 +30,8 @@ from .mind import SAYS_YES
 
 FEELING = {"joy": "開心", "sadness": "難過", "anger": "生氣", "fear": "害怕", "surprise": "驚訝",
            "disgust": "反感", "curiosity": "好奇", "affection": "喜愛", "disappointment": "失望",
-           "guilt": "愧疚", "loneliness": "寂寞", "anticipation": "期待"}
+           "guilt": "愧疚", "loneliness": "寂寞", "anticipation": "期待",
+           "longing": "想念", "jealousy": "吃醋", "gratitude": "感激", "pride": "自豪"}
 NEED = {"connection": "連結", "competence": "勝任", "respect": "被尊重", "novelty": "新鮮"}
 BOND = {"familiarity": "熟悉", "trust": "信任", "intimacy": "親密", "respect": "尊重", "affection": "喜愛",
         "perceived_safety": "安全感", "reciprocity": "互惠", "conflict": "衝突",
@@ -61,17 +62,23 @@ def present(lya):
     return mind
 
 
-def show_state(lya):
+def show_state(lya, person=None):
     mind = present(lya)
     if mind.time is None:
         return print("她還沒有任何經歷。")
-    now = {e: x for e, x in mind.emotions().items() if x > .03}
+    now = mind.emotions()
+    if person is not None:  # whom else she misses or is jealous over is not for them to guess at
+        now.update({e: mind.emotions(person)[e] for e in ("longing", "jealousy")})
+    now = {e: x for e, x in now.items() if x > .03}
     print("情緒")
     for e, x in sorted(now.items(), key=lambda p: -p[1]):
         print(f"  {bar(x)} {x:.2f} {FEELING[e]}")
     if not now:
         print("  平靜")
     print(f"心境 {mind.mood:+.2f}（-1 低落，+1 愉快）")
+    grown = sorted(((x, e) for e, x in mind.temper.items() if x >= .01), reverse=True)[:4]
+    if grown:
+        print("經歷讓她更容易" + "　".join(f"{FEELING[e]} +{x:.0%}" for x, e in grown))
     print("需求 " + "　".join(f"{NEED[n]} {x:.2f}" for n, x in mind.needs.items()))
     print("個性 " + "　".join(f"{TRAIT[t]} {x:.3f}" for t, x in mind.traits.items()))
 
@@ -292,7 +299,7 @@ def chat(lya, person):
         if text == "/why":
             show_why(lya, None, person)
         elif text == "/state":
-            show_state(lya)
+            show_state(lya, person)
         elif text.split()[:1] == ["/teach"]:
             try:
                 teach(lya, person, None, text.split()[1:])
@@ -344,7 +351,7 @@ def run(lya, args):
         text = " ".join(args.rest) or sys.stdin.read()
         print(lya.hear(args.person, text)["reply"])
     elif args.command == "state":
-        show_state(lya)
+        show_state(lya, args.person)
     elif args.command == "people":
         show_people(lya)
     elif args.command == "memories":

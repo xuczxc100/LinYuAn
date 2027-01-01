@@ -21,13 +21,14 @@ HALF_LIFE = {
     "surprise": 10 * MINUTE, "disgust": 2 * HOUR, "curiosity": 2 * HOUR,
     "affection": 12 * HOUR, "disappointment": 5 * HOUR, "guilt": 8 * HOUR,
     "loneliness": 6 * HOUR, "anticipation": 4 * HOUR,
+    "longing": 6 * HOUR, "jealousy": 6 * HOUR, "gratitude": 12 * HOUR, "pride": 6 * HOUR,
 }
-PLEASANT = ("joy", "curiosity", "affection", "anticipation")
-UNPLEASANT = ("sadness", "anger", "fear", "disgust", "disappointment", "guilt", "loneliness")
+PLEASANT = ("joy", "curiosity", "affection", "anticipation", "gratitude", "pride")
+UNPLEASANT = ("sadness", "anger", "fear", "disgust", "disappointment", "guilt", "loneliness", "jealousy")
 MOOD_HALF_LIFE = 12 * HOUR
 CONFLICT_HALF_LIFE = 14 * DAY
 GONE = 0.01
-CORE = 5  # raise when the rules below change: old events would then feel different
+CORE = 6  # raise when the rules below change: old events would then feel different
 
 TRAITS = {
     "openness": 0.91, "conscientiousness": 0.76, "extraversion": 0.63,
@@ -36,7 +37,13 @@ TRAITS = {
     "sensitivity": 0.67, "assertiveness": 0.72, "adaptability": 0.84,
     "risk_tolerance": 0.55,
 }
-TRAIT_STEP, TRAIT_PER_DAY, TRAIT_REACH = 0.001, 0.004, 0.15
+# Character moves slowly, but nothing limits how far a life may take it.
+TRAIT_STEP, TRAIT_PER_DAY = 0.001, 0.004
+# What is felt often comes more easily: how she feels is itself shaped by what she lives.
+TEMPER_STEP, TEMPER_PER_DAY, TEMPER_HALF_LIFE = .02, .01, 180 * DAY
+ECHO = .35  # how much of an old feeling returns when something reminds her of it
+MISSING_GROWS, MISSING_FADES = 2 * DAY, 60 * DAY
+OVERFLOWS = .6  # a feeling this strong is said, whatever the talk was about
 
 RELATION = {
     "familiarity": 0.0, "trust": 0.4, "intimacy": 0.0, "respect": 0.5,
@@ -45,6 +52,7 @@ RELATION = {
     "confidence": 0.0,
 }
 RELATION_RATE, RELATION_PER_DAY = 0.1, 0.15
+OF_THE_HEART = ("affection", "intimacy")  # these slow down within a day, but never stop
 
 # Needs grow on their own, per day, and are met by what happens.
 NEEDS = {"connection": 0.25, "competence": 0.15, "respect": 0.05, "novelty": 0.3}
@@ -82,10 +90,10 @@ ACTS = {
                   {"competence": .3}, {"empathy": 1}),
     "affection": Act({"share_feeling": .7, "answer": .4},
                      {"affection": .6, "intimacy": .4, "perceived_safety": .3},
-                     eases={"connection": .3}),
+                     eases={"connection": .3}, traits={"sensitivity": 1}),
     "apology": Act({"make_peace": .9, "share_feeling": .3},
                    {"conflict": -1.0, "trust": .3, "respect": .3, "perceived_safety": .3},
-                   eases={"respect": .3}, traits={"adaptability": 1}),
+                   eases={"respect": .3}, traits={"adaptability": 1, "sensitivity": 1}),
     "correction": Act({"apologize": .5, "answer": .5, "clarify": .2},
                       {"respect": .1}, -0.6, traits={"conscientiousness": 1}),
     "criticism": Act({"clarify": .5, "apologize": .4, "answer": .3},
@@ -102,28 +110,30 @@ ACTS = {
     "promise_broken": Act({"clarify": .6, "share_feeling": .5},
                           {"trust": -.8, "predictability": -.5, "conflict": .3},
                           traits={"agreeableness": -1}),
-    "goodbye": Act({"respect_boundary": 1.0}),
+    "goodbye": Act({"answer": .7, "share_feeling": .5}),
 }
 # Romance. What they show in a message; "minor" means they seem to be under 18.
 ROMANCE = ("none", "flirt", "confess", "accept", "decline", "minor")
 WARMING = {"flirt": .5, "confess": 1.0, "accept": 1.0}
 WARM_ACTS = ("affection", "share_good", "share_bad", "thanks", "praise", "promise_kept")
-HEART_RATE, HEART_PER_DAY, HEART_HALF_LIFE = .12, .15, 45 * DAY
+HEART_RATE, HEART_PER_DAY, HEART_HALF_LIFE = .2, .08, 45 * DAY
+CONFESS_AGAIN = 30 * DAY
 ANSWER_WITHIN = 14 * DAY  # after this long without a word, she no longer waits for a yes
 SAYS_YES, SPEAKS_UP = .3, .5  # how much she must be drawn to someone to accept, or to ask herself
+STOP = ("withdraw", "boundary")
 LET_GO = ("withdraw", "boundary", "goodbye")
 # After being asked to stop, LYA does not press with questions or her own feelings.
 WITHDRAWN_FOR, BOUNDARY_FOR = 6 * HOUR, 14 * DAY
-PRESSING = ("explore", "share_feeling", "clarify", "bring_up")
+PRESSING = ("explore", "clarify", "bring_up")
 AGAINST = .4  # how much something must go against what she stands for before she says so
 UNCLEAR = .4  # below this certainty a message may always be asked about
 
 # How much of a feeling an action lets out, and the most it may ever let out.
 EXPRESSION = {
-    "answer": (.5, .5), "clarify": (.4, .4), "explore": (.6, .6), "share_feeling": (1.0, .9),
-    "comfort": (.7, .7), "celebrate": (1.0, 1.0), "apologize": (.6, .5),
-    "make_peace": (.7, .6), "set_boundary": (.5, .4), "respect_boundary": (.2, .15),
-    "disagree": (.7, .7), "bring_up": (.6, .6),
+    "answer": (.8, .9), "clarify": (.6, .7), "explore": (.8, .9), "share_feeling": (1.2, 1.0),
+    "comfort": (.9, .9), "celebrate": (1.0, 1.0), "apologize": (.8, .8),
+    "make_peace": (.9, .9), "set_boundary": (.8, .8), "respect_boundary": (.5, .5),
+    "disagree": (.9, .9), "bring_up": (.8, .9),
 }
 
 UNIT = ("novelty", "relevance", "certainty", "controllability", "social_significance", "expectedness")
@@ -143,6 +153,13 @@ def halve(x, seconds, half_life):
 def bigrams(text):
     text = "".join(c for c in text.lower() if c.isalnum())
     return {text[i:i + 2] for i in range(len(text) - 1)} or ({text} if text else set())
+
+
+# Word pairs so usual that sharing one says nothing.
+COMMON = set().union(*map(bigrams, """我們 你們 他們 自己 今天 明天 昨天 現在 最近 以前 之前 之後 時候 有時 每天
+    喜歡 討厭 覺得 想要 不想 不要 不是 不會 不能 沒有 還有 可以 可能 應該 需要 知道 因為 所以 但是 如果 雖然 而且 或是
+    什麼 怎麼 為什麼 這個 那個 這樣 那樣 一個 一下 一點 有點 很多 非常 真的 已經 還是 就是 都是 也是 只是 開始 剛剛
+    我在 我是 我的 我有 我想 我要 你的 你是 在做 事情 東西 名字 名叫 希望 計畫 打算""".split()))
 
 
 @dataclass
@@ -184,6 +201,7 @@ class Memory:
     about: str = "them"  # for reflections, one of ABOUT
     doubts: list = field(default_factory=list)  # events that speak against it
     first: float = 0.0  # how sure she was when it first came to her
+    feelings: dict = field(default_factory=dict)  # what she felt when it happened
     raised: bool = False  # a want she has brought up
     basis: int = 0  # how many events it first rested on
 
@@ -194,7 +212,7 @@ class Romance:
     heart: float = 0.0  # how drawn she is to them
     stage: str = "none"  # none | together | apart
     asked: bool = False  # she confessed and has not heard an answer
-    confessed: bool = False  # she has said it once, and will not say it again
+    confessed: float | None = None  # when she last said it
     declined: bool = False  # they said no; she does not bring it up again unless they do
     minor: bool = False  # never, whatever else is said
 
@@ -239,6 +257,7 @@ class Mind:
         self.mood = 0.0
         self.needs = {name: 0.3 for name in NEEDS}
         self.traits = dict(TRAITS)
+        self.temper = dict.fromkeys(HALF_LIFE, 0.0)  # how much more easily each feeling has come to her
         self.relations = {}
         self.memories = {}
         self.trained = {}  # training event -> that event
@@ -252,7 +271,7 @@ class Mind:
     # ---- time -------------------------------------------------------------
 
     def pass_time(self, now):
-        """Let feelings fade by the time that really passed. Silence adds no feeling."""
+        """Let feelings fade by the time that really passed."""
         if self.time is None:
             self.time = now
         elapsed = max(0.0, now - self.time)
@@ -261,6 +280,8 @@ class Mind:
                 f.since -= self.time - now
             for relation in self.relations.values():
                 relation.withdrawn_until -= self.time - now
+                if relation.romance.confessed is not None:
+                    relation.romance.confessed -= self.time - now
                 if relation.reached is not None:
                     relation.reached -= self.time - now
                 if relation.foresees:
@@ -277,7 +298,9 @@ class Mind:
             self.needs[name] = clip(self.needs[name] + rate * elapsed / DAY)
         for relation in self.relations.values():
             relation.values["conflict"] = halve(relation.values["conflict"], elapsed, CONFLICT_HALF_LIFE)
-            relation.romance.heart = halve(relation.romance.heart, elapsed, HEART_HALF_LIFE)
+            if relation.romance.stage != "together":
+                relation.romance.heart = halve(relation.romance.heart, elapsed, HEART_HALF_LIFE)
+        self.temper = {e: halve(x, elapsed, TEMPER_HALF_LIFE) for e, x in self.temper.items()}
         self.feelings = [f for f in self.feelings if self.strength(f) > GONE]
 
     def strength(self, feeling):
@@ -292,6 +315,8 @@ class Mind:
         for f in self.feelings:
             if person is None or f.person == person:
                 parts[f.emotion].append(self.strength(f))
+        for other in self.relations if person is None else [person]:
+            parts["longing"].append(self.missing(other))
         now = {}
         for name, strengths in parts.items():
             left = 1.0
@@ -300,6 +325,29 @@ class Mind:
                 left *= 1.0 - x * 0.5 ** i
             now[name] = 1.0 - left
         return now
+
+    def missing(self, person):
+        """How much she misses someone: by how close they are and how long it has been.
+
+        It says something about her, not about them: no judgement of theirs is made of it.
+        """
+        relation = self.relations.get(person)
+        if not relation or relation.last_time is None:
+            return 0.0
+        away = max(0.0, self.time - relation.last_time)
+        close = max(relation.values["intimacy"], relation.romance.heart)
+        return .95 * close * (1 - 0.5 ** (away / MISSING_GROWS)) * 0.5 ** (away / MISSING_FADES)
+
+    def _echo(self, event):
+        """Old feelings that come back because this brings something to mind."""
+        said = set().union(*map(bigrams, [event.get("text", ""), *event["reading"].get("look_for", ())]))
+        echo = {}
+        for number in event.get("recalled", ()):
+            memory = self.memories.get(number)
+            if memory and said & bigrams(memory.text.replace("對方", "")) - COMMON:
+                for e, x in memory.feelings.items():
+                    echo[e] = max(echo.get(e, 0.0), ECHO * x)
+        return {e: x for e, x in echo.items() if x > .03}
 
     def relation(self, person):
         return self.relations.setdefault(person, Relation())
@@ -327,19 +375,25 @@ class Mind:
                   *relation.values.values(), self.mood]
         relation.inputs = inputs
         signal = self.signal(event)
-        plain = self._arouse(reading, relation, surprise, signal)
+        plain = self._arouse(reading, relation, surprise, signal, self.missing(person))
+        for e, x in self._echo(event).items():
+            plain[e] = 1 - (1 - plain.get(e, 0.0)) * (1 - x)
         felt, relation.nudge = plain, dict.fromkeys(ACTIONS, 0.0)
         if self.weights():
             feelings, actions = network.run(self.weights(), inputs, len(HALF_LIFE))
             felt = {e: network.nudged(plain.get(e, 0.0), n) for e, n in zip(HALF_LIFE, feelings)}
             felt = {e: x for e, x in felt.items() if x > .03}
             relation.nudge = dict(zip(ACTIONS, actions))
+        if signal == "minor" or relation.romance.minor:
+            felt.pop("jealousy", None)
         if reading["act"] == "apology":
             for f in self.feelings:
                 if f.person == person and f.emotion in ("anger", "disappointment", "disgust"):
                     f.amount *= 1.0 - 0.6 * sure
         for emotion, amount in felt.items():
             self.feelings.append(Feeling(event["id"], person, emotion, amount, self.time))
+            self.temper[emotion] += self._ration(
+                ("temper", emotion), TEMPER_STEP * amount * (1 - self.temper[emotion]), TEMPER_PER_DAY)
         pleasant = max((felt.get(e, 0) for e in PLEASANT), default=0)
         unpleasant = max((felt.get(e, 0) for e in UNPLEASANT), default=0)
         self.mood = clip(self.mood + 0.15 * (pleasant - unpleasant), -1, 1)
@@ -366,13 +420,12 @@ class Mind:
         self.needs["novelty"] = clip(self.needs["novelty"] - 0.3 * reading["novelty"])
         grown = {}
         for trait, direction in act.traits.items():
-            goal = clip(self.traits[trait] + direction * sure * TRAIT_STEP,
-                        max(0.0, TRAITS[trait] - TRAIT_REACH), min(1.0, TRAITS[trait] + TRAIT_REACH))
+            goal = clip(self.traits[trait] + direction * sure * TRAIT_STEP)
             change = self._ration(("trait", trait), goal - self.traits[trait], TRAIT_PER_DAY)
             self.traits[trait] += change
             if change:
                 grown[trait] = change
-        self._remember(event, max(felt.values(), default=0.0))
+        self._remember(event, felt)
         if reading["act"] == "withdraw" and sure >= UNCLEAR:
             relation.withdrawn_until = self.time + WITHDRAWN_FOR
         if reading["act"] == "boundary" and sure >= UNCLEAR:
@@ -389,7 +442,7 @@ class Mind:
                 "left": together and relation.romance.stage != "together",
                 "plain": plain, "inputs": inputs, "guessed": told["guess"] if told else None}
 
-    def _arouse(self, r, relation, surprise, signal):
+    def _arouse(self, r, relation, surprise, signal, missed):
         t, bond = self.traits, relation.values
         counts = r["relevance"] * (.4 + .6 * r["certainty"])
         good = max(0.0, r["goal_congruence"]) * counts
@@ -421,11 +474,17 @@ class Mind:
             raw["affection"] += .5 * sure * (.2 + heart)
         elif signal == "decline":
             raw["sadness"] += .7 * sure * heart
+        if r["act"] != "insult":
+            raw["joy"] += .5 * missed
+        raw["longing"] = .6 * missed
+        raw["jealousy"] = r.get("rival", 0.0) * sure * heart
+        raw["gratitude"] = .7 * good * by["other"] * (.5 + .5 * bond["trust"])
+        raw["pride"] = .7 * good if r["act"] in ("praise", "thanks") else 0.0
         gain = .6 + .6 * t["sensitivity"]
         felt = {}
         for name, x in raw.items():
             tint = self.mood if name in PLEASANT else -self.mood if name in UNPLEASANT else 0.0
-            x = clip(x * gain * (1 + .3 * tint), 0, .95)
+            x = clip(x * gain * (1 + .3 * tint) * (1 + self.temper[name]), 0, .95)
             if x > .03:
                 felt[name] = x
         return felt
@@ -457,24 +516,30 @@ class Mind:
         romance, old, sure = relation.romance, relation.romance.heart, reading["certainty"]
         if signal == "minor":
             relation.romance = Romance(minor=True)
+            self.feelings = [f for f in self.feelings if (f.person, f.emotion) != (person, "jealousy")]
+            for m in self.memories.values():
+                if m.person == person:
+                    m.feelings.pop("jealousy", None)
             return -old
+        if romance.minor:
+            return 0.0
         if signal == "decline":
             romance.stage = "apart" if romance.stage == "together" else romance.stage
-            romance.declined, romance.asked, romance.heart = True, False, old / 2
+            romance.declined, romance.asked, romance.heart = True, False, .7 * old
             return romance.heart - old
         if reading["act"] == "insult":
             romance.heart = max(0.0, old - .15 * sure)
             return romance.heart - old
         if signal in WARMING:
             romance.declined = False
-        # Kindness alone is not courtship: it only deepens what they have shown to want.
+        # Her heart is her own: it can open to someone she has grown close to without being
+        # courted, and a no or another love changes what she does about it, not what she feels.
         warm = WARMING.get(signal, 0.0)
-        if not warm and old and not romance.declined and reading["act"] in WARM_ACTS:
-            warm = .4
-        if self.taken(person):
-            warm = 0.0
-        change = HEART_RATE * sure * warm * (1 - old) * (.5 + relation.values["trust"])
-        romance.heart += self._ration(("heart", person), change, HEART_PER_DAY)
+        if not warm and reading["act"] in WARM_ACTS:
+            warm = .5 * max(relation.values["intimacy"], old)
+        fresh = .2 + .8 * reading["novelty"]  # the same words over and over move her less
+        change = HEART_RATE * sure * warm * fresh * (1 - old) * (.5 + relation.values["trust"])
+        romance.heart += self._ration(("heart", person), change, HEART_PER_DAY, slowing=True)
         return romance.heart - old
 
     def _choose_love(self, event, action):
@@ -492,18 +557,29 @@ class Mind:
             if self.taken(person):
                 return "taken"
             return "accept" if well and romance.heart >= SAYS_YES else "not_yet"
+        # Saying what she feels is free, but a confession asks for an answer.
+        held = self.time < max([relation.withdrawn_until, *(until for _, _, until in relation.boundaries)])
+        hard = act in ("insult", "criticism", "share_bad") or event["reading"].get("against", 0.0) >= AGAINST
+        lately = romance.confessed is not None and self.time - romance.confessed < CONFESS_AGAIN
         if (action == "share_feeling" and well and romance.heart >= SPEAKS_UP
-                and not (romance.confessed or romance.declined or self.taken(person) or self.waiting(person))):
+                and not (held or hard or lately or romance.asked or romance.declined or self.taken(person) or self.waiting(person))):
             return "confess"
         return None
 
-    def _ration(self, what, change, per_day):
-        """Slow things stay slow: a flood within a day cannot buy trust or a new character."""
+    def _ration(self, what, change, per_day, slowing=False):
+        """Slow things stay slow: a flood within a day cannot buy trust or a new character.
+
+        With `slowing` there is no limit, only less and less effect: each `per_day` halves it.
+        """
         if not change:
             return 0.0
         key = (what, change > 0)
         past = [(t, x) for t, x in self.spent.get(key, ()) if self.time - t < DAY]
-        change = math.copysign(min(abs(change), max(0.0, per_day - sum(x for _, x in past))), change)
+        spent = sum(x for _, x in past)
+        if slowing:
+            change *= 0.5 ** (spent / per_day)
+        else:
+            change = math.copysign(min(abs(change), max(0.0, per_day - spent)), change)
         self.spent[key] = [*past, (self.time, abs(change))] if change else past
         return change
 
@@ -519,13 +595,14 @@ class Mind:
             room = 1.0 - old if direction > 0 else 1.0  # closeness gets harder to add to
             goal = clip(old + RELATION_RATE * sure * room * clip(direction, -1, 1))
             limit = RELATION_PER_DAY * (2 if direction < 0 or name == "conflict" else 1)
-            change = self._ration(("relation", person, name), goal - old, limit)
+            change = self._ration(("relation", person, name), goal - old, limit, name in OF_THE_HEART)
             relation.values[name] = old + change
             if abs(change) > 1e-9:
                 moved[name] = change
         return moved
 
-    def _remember(self, event, emotion):
+    def _remember(self, event, felt):
+        emotion = max(felt.values(), default=0.0)
         reading, person = event["reading"], event["person"]
         for i, fact in enumerate(reading["facts"]):
             if not fact["text"]:  # forgotten, but what it made outdated stays outdated
@@ -533,7 +610,8 @@ class Mind:
                     self.memories[fact["replaces"]].replaced_by = f"{event['id']}.{i}"
                 continue
             new = Memory(f"{event['id']}.{i}", event["id"], person, fact["kind"], fact["text"],
-                         fact["importance"], emotion, fact["confidence"], self.time, [event["id"]])
+                         fact["importance"], emotion, fact["confidence"], self.time, [event["id"]],
+                         feelings={e: x for e, x in felt.items() if x > .1})
             self.memories[new.id] = new
             old = self.memories.get(fact.get("replaces"))
             if (old and old.person == person and old.id != new.id
@@ -612,7 +690,7 @@ class Mind:
         """How much she wants to write to them herself."""
         relation = self.relation(person)
         close = max(relation.values["intimacy"], relation.romance.heart)
-        return (.5 * self.needs["connection"] + .3 * close + .2 * bool(self.topic(person))
+        return (.5 * self.needs["connection"] + .3 * close + .2 * bool(self.topic(person)) + .3 * self.missing(person)
                 + .15 * (relation.romance.stage == "together") - .5 * relation.values["conflict"])
 
     def would_reach(self, person):
@@ -677,7 +755,7 @@ class Mind:
         reading, person = event["reading"], event["person"]
         act, relation = ACTS[reading["act"]], self.relation(person)
         now, due, bond, t = self.emotions(), self.emotions(person), relation.values, self.traits
-        allowed = ("respect_boundary",) if reading["act"] in LET_GO else ACTIONS
+        allowed = ("respect_boundary",) if reading["act"] in STOP else ACTIONS
         if self.time < max([relation.withdrawn_until, *(until for _, _, until in relation.boundaries)]):
             unclear = reading["certainty"] < UNCLEAR
             allowed = tuple(a for a in allowed if a not in PRESSING or a == "clarify" and unclear)
@@ -696,12 +774,20 @@ class Mind:
         scores = {}
         for action in allowed:
             fit = act.fit.get(action, 0.0)
-            # A feeling may choose between fitting responses, not invent an unfitting one.
             scores[action] = (fit + pull.get(action, 0.0) + .2 * relation.habits.get(action, 0.0)
                               if fit else 0.0)
+        against = reading.get("against", 0.0)
+        # Her own good mood does not talk over a question, trouble or an apology: it shows in
+        # the answer. What hurts may come first. When she is
+        # insulted or pushed, standing up for herself is how the feeling comes out.
+        counts = UNPLEASANT if reading["act"] in ("question", "request", "share_bad", "apology") else [
+            e for e in due if e not in ("curiosity", "surprise")]
+        strongest = max(due[e] for e in counts)
+        pushed = reading["act"] == "insult" or against >= AGAINST and reading["certainty"] >= UNCLEAR
+        if "share_feeling" in allowed and strongest >= OVERFLOWS and not pushed:  # too much to keep in
+            scores["share_feeling"] = max(scores["share_feeling"], 1.3 * strongest)
         if "clarify" in allowed and reading["certainty"] < UNCLEAR:
             scores["clarify"] = max(scores["clarify"], .4 + pull["clarify"])
-        against = reading.get("against", 0.0)
         if ("bring_up" in allowed and reading["act"] == "chat" and against < AGAINST
                 and self.signal(event) in ("none", "flirt") and reading["their_feeling"] > -.3
                 and reading["certainty"] >= UNCLEAR):
@@ -763,7 +849,7 @@ class Mind:
         romance, choice = relation.romance, event["decision"].get("romance")
         if choice and not romance.minor:
             romance.asked = choice == "confess"
-            romance.confessed = romance.confessed or romance.asked
+            romance.confessed = self.time if romance.asked else romance.confessed
         if choice == "accept" and not romance.minor:
             # Forgetting can remove the end of an earlier love. The later choice stands.
             for other in self.relations.values():

@@ -110,7 +110,7 @@ def command(lya, person, text, listed):
         number = int(words[0]) if words and words[0].isdecimal() else None
         return printed(terminal.show_why, lya, number, person)
     if name == "/state":
-        return printed(terminal.show_state, lya)
+        return printed(terminal.show_state, lya, person)
     if name == "/memories":
         return printed(terminal.show_memories, lya, person)
     if name == "/relation":

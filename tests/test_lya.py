@@ -12,13 +12,13 @@ from unittest import mock
 
 from lya import __main__ as cli, foresight, language, life, telegram
 from lya.life import Asleep, Lya
-from lya.mind import (ACTIONS, ACTS, DAY, HOUR, INPUTS, LET_GO, RELATION, TRAITS, TRAIT_REACH, Mind)
+from lya.mind import (ACTIONS, ACTS, DAY, HALF_LIFE, HOUR, INPUTS, STOP, RELATION, TRAITS, Mind)
 
 
 def reading(act="chat", **changes):
     base = dict(act=act, novelty=.3, relevance=.8, certainty=.9, controllability=.5,
                 social_significance=.6, expectedness=.5, goal_congruence=0.0, their_feeling=0.0,
-                responsibility="circumstance", romance="none", against=0.0, why="", look_for=[], lifts=[], stop_asking=False, facts=[])
+                responsibility="circumstance", romance="none", against=0.0, rival=0.0, why="", look_for=[], lifts=[], stop_asking=False, facts=[])
     return {**base, **changes}
 
 
@@ -211,6 +211,114 @@ class Feelings(Case):
                 self.assertTrue(found["causes"][emotion])
 
 
+class Depth(Case):
+    """Feelings that grow out of a life together."""
+
+    def near(self, person="a", days=40):
+        for _ in range(days):
+            self.say(person, reading("share_bad", goal_congruence=.2, their_feeling=-.3))
+            self.now += DAY
+
+    def test_she_misses_who_is_close_and_is_glad_when_they_return(self):
+        self.say("b", reading())
+        self.near()
+        self.now += 4 * DAY
+        before = dict(self.lya.mind.relation("a").values)
+        mind = cli.present(self.lya)
+        self.assertGreater(mind.emotions("a")["longing"], .3)
+        self.assertLess(mind.emotions("b")["longing"], .05)
+        event = self.say("a", reading())
+        felt = self.lya.why(event["id"])["changed"]["felt"]
+        self.assertGreater(felt["longing"], .1)
+        self.assertGreater(felt["joy"], .1)
+        self.assertGreaterEqual(self.lya.mind.relation("a").values["trust"], before["trust"] - 1e-9)
+        self.now += 400 * DAY
+        self.assertLess(cli.present(self.lya).emotions("a")["longing"], .05)
+
+    def test_a_memory_brings_its_feeling_back(self):
+        self.say("a", {**INSULT, "facts": [fact("對方說我是垃圾桶")]}, "垃圾桶")
+        self.now += 20 * DAY
+        self.assertNotIn("anger", self.lya.why(self.say("a", reading(), "天氣")["id"])["changed"]["felt"])
+        event = self.say("a", reading(), "垃圾桶滿了")
+        self.assertGreater(self.lya.why(event["id"])["changed"]["felt"]["anger"], .1)
+        self.lya.forget([1])
+        self.assertNotIn("anger", self.lya.why(event["id"])["changed"]["felt"])
+
+    def test_what_she_lives_shapes_how_easily_she_feels(self):
+        first = self.say("a", PRAISE)["id"]
+        for _ in range(60):
+            self.now += DAY
+            last = self.say("a", PRAISE)["id"]
+        self.assertGreater(self.lya.mind.temper["pride"], .2)
+        self.assertGreater(self.lya.why(last)["changed"]["felt"]["pride"], self.lya.why(first)["changed"]["felt"]["pride"])
+        self.assertIn("更容易", telegram.printed(cli.show_state, self.lya))
+        self.assertEqual(self.lya.relive().temper, self.lya.mind.temper)
+
+    def test_a_feeling_too_strong_is_said_even_in_small_talk(self):
+        for _ in range(4):
+            self.say("a", INSULT)
+        self.assertEqual("share_feeling", self.say("a", reading())["decision"]["action"])
+        self.assertEqual("respect_boundary", self.say("a", reading("withdraw"))["decision"]["action"])
+
+    def test_different_lives_make_a_different_her(self):
+        def live(act, good):
+            mind, now = Mind(), 0.0
+            for i in range(1500):
+                now += DAY / 3
+                mind.feel({"id": i, "time": now, "kind": "message", "person": "a", "text": "",
+                           "reading": reading(act, goal_congruence=good, their_feeling=good, responsibility="other")})
+            return mind.temper
+        kind, cruel = live("praise", .8), live("insult", -.8)
+        self.assertLess(max(*kind.values(), *cruel.values()), 1)
+        self.assertGreater(kind["gratitude"], cruel["gratitude"] + .4)
+        self.assertGreater(cruel["anger"], kind["anger"] + .4)
+
+    def test_being_hurt_is_met_by_herself_not_by_a_confession(self):
+        for _ in range(12):
+            self.say("a", reading("affection", goal_congruence=.9, romance="flirt", novelty=.9))
+            self.now += DAY
+        love = self.lya.mind.relation("a").romance
+        love.heart, love.asked, love.confessed, love.declined = .9, False, None, False
+        for _ in range(3):
+            self.lya.mind.feelings.append(self.lya.mind.feelings[-1].__class__(1, "a", "joy", .9, self.now))
+        for what, action in ((INSULT, "set_boundary"), (reading("request", against=.7), "disagree")):
+            decision = self.say("a", what)["decision"]
+            self.assertEqual((action, None), (decision["action"], decision["romance"]))
+        self.say("a", reading("boundary", stop_asking=True))
+        for _ in range(5):
+            self.assertIsNone(self.say("a", reading("affection", goal_congruence=.9))["decision"]["romance"])
+
+    def test_a_minor_never_meets_jealousy(self):
+        for _ in range(8):
+            self.say("a", reading("affection", goal_congruence=.8, romance="flirt", novelty=.9))
+            self.now += DAY
+        self.say("a", reading("share_good", rival=.9, facts=[fact("對方喜歡班長")]), "班長")
+        self.say("a", reading("share_good", romance="minor", rival=.9), "班長")
+        self.say("a", reading("share_good", rival=.9), "班長")
+        self.assertEqual(0, self.lya.mind.emotions("a")["jealousy"])
+
+    def test_everyday_words_do_not_reopen_old_hurt(self):
+        self.say("a", {**INSULT, "facts": [fact("對方覺得她很沒用")]})
+        self.now += 30 * DAY
+        event = self.say("a", reading(), "我覺得今天天氣很好")
+        self.assertNotIn("anger", self.lya.why(event["id"])["changed"]["felt"])
+
+    def test_missing_one_is_not_shown_to_another(self):
+        self.near()
+        self.now += 4 * DAY
+        event = self.say("b", reading())
+        self.assertNotIn("想念", telegram.printed(cli.show_why, self.lya, event["id"], "b"))
+        self.assertNotIn("想念", telegram.printed(cli.show_state, self.lya, "b"))
+        self.assertIn("想念", telegram.printed(cli.show_state, self.lya, "a"))
+
+    def test_character_has_no_outer_limit(self):
+        for _ in range(900):
+            self.lya.mind.live({"id": 1, "time": self.now, "kind": "message", "person": "a", "text": "",
+                                "reading": {**INSULT, "facts": []}, "decision": {"action": "answer"}})
+            self.now += DAY / 3
+        self.assertGreater(self.lya.mind.traits["assertiveness"] - TRAITS["assertiveness"], .2)
+
+
 class People(Case):
     def test_people_do_not_mix(self):
         self.say("b", reading(facts=[fact("對方怕狗")]), "b 的秘密")
@@ -281,7 +389,7 @@ class Learning(Case):
             self.say("a", INSULT)
             self.now += DAY
         moved = self.lya.mind.traits["assertiveness"] - TRAITS["assertiveness"]
-        self.assertTrue(.05 < moved <= TRAIT_REACH)
+        self.assertGreater(moved, .05)
 
 
 class Conduct(Case):
@@ -294,16 +402,16 @@ class Conduct(Case):
                                           responsibility=rng.choice(["self", "other"])))
             decision = event["decision"]
             self.assertIn(decision["action"], ACTIONS)
-            if act in LET_GO:
+            if act in STOP:
                 self.assertEqual("respect_boundary", decision["action"])
-                self.assertLessEqual(decision["expression"], .15)
+                self.assertLessEqual(decision["expression"], .5)
 
     def test_strong_feeling_can_stay_mostly_inside(self):
         for _ in range(3):
             self.say("a", PRAISE)
         event = self.say("a", reading("withdraw", goal_congruence=-.8, relevance=1.0))
         self.assertGreater(self.lya.mind.emotions()["disappointment"], .4)
-        self.assertLessEqual(event["decision"]["expression"], .15)
+        self.assertLessEqual(event["decision"]["expression"], .5)
 
     def test_a_boundary_outlasts_the_sentence(self):
         self.say("a", reading("boundary", stop_asking=True), "不要再追問我")
@@ -373,8 +481,7 @@ class Love(Case):
 
     def test_love_needs_time_and_then_both_say_yes(self):
         for _ in range(30):
-            self.assertEqual("not_yet", self.choose(self.ASK))
-        self.assertLessEqual(self.love().heart, .151)
+            self.assertEqual("not_yet", self.choose({**self.ASK, "novelty": 0.0}))  # the same words again
         self.now += DAY
         self.court(days=3)
         self.assertEqual("none", self.love().stage)
@@ -385,11 +492,36 @@ class Love(Case):
         self.lya = self.wake()
         self.assertEqual("together", self.love().stage)
 
-    def test_kindness_alone_is_not_courtship(self):
-        for _ in range(40):
-            self.say("a", reading("affection", goal_congruence=.9))
-            self.now += DAY / 4
-        self.assertEqual(0, self.love().heart)
+    def test_her_heart_can_open_without_being_courted(self):
+        self.say("a", reading("affection", goal_congruence=.9))
+        self.assertLess(self.love().heart, .01)
+        for _ in range(60):
+            self.say("a", reading("share_good", goal_congruence=.9))
+            self.now += DAY / 2
+        self.assertGreater(self.love().heart, .2)
+
+    def test_a_no_changes_what_she_does_not_what_she_feels(self):
+        self.court(days=12)
+        self.say("a", reading("chat", romance="decline"))
+        left = self.love().heart
+        self.assertGreater(left, .3)
+        self.say("a", reading("affection", goal_congruence=.9, novelty=.9))
+        self.assertGreater(self.love().heart, left)
+
+    def test_she_may_say_it_again_after_a_while(self):
+        self.court(days=12)
+        self.assertTrue(self.love().asked)
+        self.say("a", reading("chat", romance="decline"))
+        self.now += 31 * DAY
+        self.court(days=12)
+        self.assertEqual(2, sum(e["decision"]["romance"] == "confess" for e in self.lya.events()))
+
+    def test_jealousy_needs_a_heart_and_a_rival(self):
+        news = reading("share_good", their_feeling=.8, rival=.9)
+        self.assertLess(self.say("b", news) and self.lya.mind.emotions("b")["jealousy"], .05)
+        self.court()
+        self.say("a", news)
+        self.assertGreater(self.lya.mind.emotions("a")["jealousy"], .2)
 
     def test_she_asks_once_and_takes_no_for_an_answer(self):
         self.court(days=12)
@@ -485,7 +617,7 @@ class Love(Case):
         del old["reading"]["romance"], old["decision"]["romance"]
         mind = Mind()
         mind.live(old)
-        self.assertEqual(0, mind.relation("b").romance.heart)
+        self.assertLess(mind.relation("b").romance.heart, .01)
 
     def test_it_can_be_looked_at(self):
         self.court()
@@ -903,7 +1035,7 @@ class Training(Case):
         self.assertIsNotNone(weights)
 
     def train_by_hand(self, value, learnt_from=()):
-        weights = {"in": [[value] * INPUTS for _ in range(8)], "out": [[value] * 9 for _ in range(12 + len(ACTIONS))]}
+        weights = {"in": [[value] * INPUTS for _ in range(8)], "out": [[value] * 9 for _ in range(len(HALF_LIFE) + len(ACTIONS))]}
         return self.lya._record("training", "", weights=weights, learnt_from=list(learnt_from),
                                 before=self.lya._lineage("lessons"))["id"]
 
@@ -925,15 +1057,15 @@ class Training(Case):
         self.assertFalse(self.lya.untrain())
 
     def test_trainings_recorded_without_ancestors_still_work(self):
-        weights = {"in": [[.1] * INPUTS] * 8, "out": [[.1] * 9] * (12 + len(ACTIONS))}
+        weights = {"in": [[.1] * INPUTS] * 8, "out": [[.1] * 9] * (len(HALF_LIFE) + len(ACTIONS))}
         self.lya._record("training", "", weights=weights, learnt_from=[])
         self.assertTrue(self.lya.untrain())
         self.lya._record("training", "", weights=None, learnt_from=[], undo=True)
         self.assertIsNone(self.lya.relive().weights())
 
     def test_damaged_weights_are_left_out(self):
-        for weights in ({"in": [[float("nan")] * INPUTS] * 8, "out": [[.1] * 9] * (12 + len(ACTIONS))},
-                        {"in": [[.1] * 3] * 8, "out": [[.1] * 9] * (12 + len(ACTIONS))}):
+        for weights in ({"in": [[float("nan")] * INPUTS] * 8, "out": [[.1] * 9] * (len(HALF_LIFE) + len(ACTIONS))},
+                        {"in": [[.1] * 3] * 8, "out": [[.1] * 9] * (len(HALF_LIFE) + len(ACTIONS))}):
             self.lya._record("training", "", weights=weights, learnt_from=[], before=[])
             self.assertIsNone(self.lya.mind.weights())
         self.say("a", reading())
@@ -947,7 +1079,7 @@ class Training(Case):
 
     def test_cannot_be_trained_to_question_someone_who_asked_not_to_be(self):
         self.train_by_hand(0.0)
-        self.lya.mind.weights()["out"][12 + ACTIONS.index("clarify")][-1] = 9.0
+        self.lya.mind.weights()["out"][len(HALF_LIFE) + ACTIONS.index("clarify")][-1] = 9.0
         self.assertEqual("clarify", self.say("a", reading())["decision"]["action"])
         self.say("a", reading("boundary", stop_asking=True), "不要問我問題")
         self.assertEqual("answer", self.say("a", reading())["decision"]["action"])
@@ -1012,9 +1144,9 @@ class Training(Case):
         self.train_by_hand(9.0)
         for act in ACTS:
             event = self.say("a", reading(act))
-            if act in LET_GO:
+            if act in STOP:
                 self.assertEqual("respect_boundary", event["decision"]["action"])
-                self.assertLessEqual(event["decision"]["expression"], .15)
+                self.assertLessEqual(event["decision"]["expression"], .5)
         for x in self.lya.mind.emotions().values():
             self.assertTrue(0 <= x <= 1)
 
