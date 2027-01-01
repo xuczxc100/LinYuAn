@@ -2,6 +2,7 @@
 
     python -m lab.live_rules
 """
+import argparse
 import json
 
 from lya import foresight
@@ -43,9 +44,12 @@ def misses(life, weights=None):
 
 
 if __name__ == "__main__":
-    school = meet(12, 3)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--school", type=int, default=3, help="小網路跟哪一批人學")
+    args = parser.parse_args()
+    school = meet(12, args.school)
     pairs = [p for i in range(12) for p in foresight.collect(list(events(school, i)))][:foresight.MOST]
     life = meet(TEST_PEOPLE, TEST_SEED, test=True)
     weights = foresight._fit(pairs)
-    print(json.dumps({"people": TEST_PEOPLE, "pairs": len(pairs), "rules": round(misses(life), 5),
+    print(json.dumps({"people": TEST_PEOPLE, "school": args.school, "pairs": len(pairs), "rules": round(misses(life), 5),
                       "small_network": round(misses(life, weights), 5)}))

@@ -102,7 +102,9 @@ def parts(seen):
 
 
 class Best:
-    """知道世界如何運作、但看不到隱藏狀態的精確推論。任何心智都不可能猜得更準。"""
+    """知道世界如何運作、但看不到隱藏狀態的精確推論。
+
+    它相信 27 種性情一樣常見；只遇到其中一部分時，知道是哪一部分的人還能再準一點點。"""
 
     def __init__(self, people):
         self.belief = (torch.ones(KINDS, 1) / KINDS * START).expand(people, -1, -1)

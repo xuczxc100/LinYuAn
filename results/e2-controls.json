@@ -1,0 +1,1 @@
+{"feeling_error_constant": 0.1925, "gained_by_inference_believing_train_tempers": 0.9477, "gained_by_inference_believing_test_tempers": 1.0332, "gained_by_inference_believing_all": 1.0, "no_past_counts": 0.0409, "no_past_gru": 0.0417, "probe_untrained_gru": 0.5739}
