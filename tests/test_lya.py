@@ -585,6 +585,73 @@ class Will(Case):
         self.think(thought("", [self.talk(1)], "want", updates=want.id, holds=False))
         self.assertEqual([], self.lya.mind.wants("a"))
 
+    def test_she_brings_up_each_want_once_and_only_when_there_is_room(self):
+        n = self.talk(1)
+        self.think(thought("想聊海邊", [n], "want"), thought("想聊電影", [n], "want"))
+        self.assertEqual("comfort", self.say("a", reading("share_bad", their_feeling=-.8))["decision"]["action"])
+        raised = []
+        for turn in range(6):
+            if self.say("a", reading())["decision"]["action"] == "bring_up":
+                raised.append(self.model.seen[-1]["bring_up"])
+            self.assertEqual(min(2, turn // 2 + 1), len(raised))  # she lets them answer first
+        self.assertEqual(["想聊海邊", "想聊電影"], sorted(raised))
+        self.assertEqual("", self.model.seen[-1]["bring_up"])
+        self.replays()
+
+    def test_a_breakup_is_not_answered_with_another_topic(self):
+        self.think(thought("想聊海邊", [self.talk(1)], "want"))
+        for shown in ("decline", "confess"):
+            event = self.say("a", reading("chat", romance=shown, novelty=.1))
+            self.assertNotEqual("bring_up", event["decision"]["action"])
+
+    def test_her_view_is_not_erased_by_being_told_otherwise(self):
+        self.think(thought("準時是尊重", [self.talk(1)], "view"))
+        view = self.lya.mind.stands("a")[0].id
+        self.say("a", reading(facts=[fact("對方覺得準時不重要", replaces=view)]), "準時")
+        self.assertEqual([view], [m.id for m in self.lya.mind.stands("a")])
+
+    def test_she_drops_a_topic_after_a_boundary(self):
+        self.think(thought("想問前女友的事", [self.talk(5)], "want"))
+        self.say("a", reading("boundary"), "不要再提我前女友")
+        self.assertNotEqual("bring_up", self.say("a", reading())["decision"]["action"])
+        self.now += 5 * DAY
+        self.assertEqual("", (self.lya.reach_out("a") and self.model.seen[-1]["bring_up"]))
+
+    def test_no_want_is_crowded_out_by_those_already_raised(self):
+        self.think(thought("老話題", [self.talk(1)], "want"))
+        self.now += HOUR
+        n = self.talk(1)
+        self.think(*(thought(f"新話題{i}", [n], "want") for i in range(3)))
+        raised = [self.model.seen[-1]["bring_up"] for _ in range(8) if self.say("a", reading())]
+        self.assertEqual(4, len({x for x in raised if x}))
+
+    def test_a_lesson_about_a_forgotten_topic_is_passed_over(self):
+        n = self.talk(1)
+        self.think(thought("想聊海邊", [n], "want"))
+        event = self.say("a", reading())
+        self.lya.teach("a", event["id"], action="bring_up")
+        self.assertEqual(1, self.lya.train()["lessons"])
+        self.lya.forget([n])
+        self.assertEqual(0, self.lya.train()["lessons"])
+
+    def test_she_brings_nothing_up_when_asked_not_to_press(self):
+        self.think(thought("想聊海邊", [self.talk(1)], "want"))
+        self.say("a", reading("boundary", stop_asking=True))
+        self.assertNotEqual("bring_up", self.say("a", reading())["decision"]["action"])
+
+    def test_her_views_are_there_when_she_listens_and_go_when_forgotten(self):
+        n = self.talk(1)
+        self.think(thought("我覺得準時是尊重", [n], "view"), *(thought(f"看法{i}", [n], confidence=.9) for i in range(5)))
+        event = self.say("a", reading("request", against=.6))
+        self.assertEqual("我覺得準時是尊重", self.model.seen[-2]["stands"][0]["text"])
+        self.assertIn("view", [m.get("about") for m in self.model.seen[-1]["memories"]])
+        self.assertEqual("disagree", event["decision"]["action"])
+        self.say("b", reading())
+        self.assertEqual([], self.model.seen[-2]["stands"])
+        self.lya.forget([n])
+        self.assertEqual([], self.lya.mind.stands("a"))
+        self.assertEqual(life.REMOVED, self.lya.events("a", kind="message")[-1]["reply"])
+
     def test_made_up_references_are_left_out(self):
         n = self.talk(1)
         self.assertEqual([], self.think(thought("", [n], updates="99.0"), thought("", [n])))

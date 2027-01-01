@@ -41,8 +41,9 @@ TRAIT = {"openness": "開放", "conscientiousness": "盡責", "extraversion": "�
          "risk_tolerance": "冒險"}
 ACTION = {"answer": "直接回應", "clarify": "先問清楚", "explore": "好奇追問", "share_feeling": "說出感受",
           "comfort": "安慰", "celebrate": "一起高興", "apologize": "道歉", "make_peace": "和解",
-          "set_boundary": "劃清界線", "respect_boundary": "尊重界線", "disagree": "不同意"}
-ABOUT = {"them": "她對你的看法", "us": "她對你們的看法", "self": "她對自己的理解", "want": "她想做的事"}
+          "set_boundary": "劃清界線", "respect_boundary": "尊重界線", "disagree": "不同意", "bring_up": "提起自己想聊的事"}
+ABOUT = {"them": "她對你的看法", "us": "她對你們的看法", "self": "她對自己的理解", "view": "她的喜好和立場",
+          "want": "她想做的事"}
 LOVE = {"accept": "答應交往", "not_yet": "還沒準備好交往", "taken": "已經有對象，婉拒",
         "confess": "告白", "end": "分手"}
 KIND = {"said": "你說過", "guess": "推測"}

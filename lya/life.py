@@ -116,11 +116,12 @@ class Lya:
         mind.pass_time(now)
         recent, turns = self._recent(person)
         known = mind.recall(person, text)
-        romance = mind.relation(person).romance
+        romance, stands = mind.relation(person).romance, mind.stands(person)
         reading = language.read(self.model, {
             "message": text, "recent": turns,
             "known": [{"id": m.id, "text": m.text, "kind": m.kind} for m in known if not m.replaced_by],
             "romance": {"stage": romance.stage, "asked": romance.asked},
+            "stands": [{"text": m.text, "sure": round(m.confidence, 2)} for m in stands],
             "boundaries": [{"id": i, "text": words} for i, words, _ in mind.relation(person).boundaries]})
         event = {"id": self._next_id(), "time": now, "kind": "message", "person": person,
                  "text": text, "reading": reading, "model": self.model.name, "core": CORE}
@@ -128,7 +129,7 @@ class Lya:
         event["recalled"] = [m.id for m in recalled]
         recalled, wants = self._in_mind(mind, person, recalled)
         # Everything the language model saw, so that forgetting can find what came of it.
-        event["seen"] = sorted({m.id for m in [*known, *recalled, *wants]})
+        event["seen"] = sorted({m.id for m in [*known, *stands, *recalled, *wants]})
         event["context"] = [e["id"] for e in recent]
         left = mind.feel(event)["left"]
         event["decision"] = mind.decide(event)
@@ -168,10 +169,11 @@ class Lya:
         recent, turns = self._recent(person)
         about = mind.recall(person, " ".join(w.text for w in mind.wants(person)))
         recalled, wants = self._in_mind(mind, person, about)
+        topic = mind.topic(person)
         event = {"id": self._next_id(), "time": now, "kind": "initiative", "person": person, "text": "",
                  "reading": {"why": "", "look_for": [], "facts": []}, "recalled": [],
                  "seen": sorted({m.id for m in [*recalled, *wants]}), "context": [e["id"] for e in recent],
-                 "decision": {"action": "reach_out", "romance": None, "urge": round(mind.urge(person), 3),
+                 "decision": {"action": "reach_out", "romance": None, "want": topic.id if topic else None, "urge": round(mind.urge(person), 3),
                               "expression": round(min(.6, max(mind.emotions(person).values())), 3)},
                  "model": self.model.name, "core": CORE}
         event["reply"] = language.speak(self.model, self._state(mind, event, recalled, wants, turns, False))
@@ -207,6 +209,7 @@ class Lya:
                           "sure": round(m.confidence, 2),
                           "day": time.strftime("%Y-%m-%d", time.localtime(m.time))} for m in recalled],
             "wants": [m.text for m in wants],
+            "bring_up": next((m.text for m in wants if m.id == event["decision"]["want"]), ""),
         }
 
     def reflect(self, person, least=6):
@@ -257,7 +260,7 @@ class Lya:
             mind = self.relive(until=number - 1)
             mind.feel(about)
             if action not in mind.weigh(about):
-                raise ValueError("你那時想停或設了界線，她不能那樣回應，這一點不能教成別的")
+                raise ValueError("她那時不能那樣回應：你想停或設了界線，或她沒有想提的事")
             return self._record("lesson", about["person"], about=number, action=action)
         if feeling not in HALF_LIFE or not isinstance(strength, (int, float)) or not 0 <= strength <= 1:
             raise ValueError("情緒強度要在 0 到 1 之間")

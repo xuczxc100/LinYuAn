@@ -34,6 +34,8 @@ def collect(events):
         changed = mind.feel(e)
         sample, won = _sample(e, changed, mind), {}
         for lesson in lessons.get(e["id"], ()):  # a later lesson on the same thing wins
+            if "action" in lesson and ACTIONS.index(lesson["action"]) not in sample["scores"]:
+                continue  # what she would have brought up has been forgotten
             sample["weight"] = 1.0
             won[lesson.get("feeling", "action")] = lesson["id"]
             if "action" in lesson:

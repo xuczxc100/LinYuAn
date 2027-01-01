@@ -27,7 +27,7 @@ UNPLEASANT = ("sadness", "anger", "fear", "disgust", "disappointment", "guilt", 
 MOOD_HALF_LIFE = 12 * HOUR
 CONFLICT_HALF_LIFE = 14 * DAY
 GONE = 0.01
-CORE = 4  # raise when the rules below change: old events would then feel different
+CORE = 5  # raise when the rules below change: old events would then feel different
 
 TRAITS = {
     "openness": 0.91, "conscientiousness": 0.76, "extraversion": 0.63,
@@ -50,7 +50,8 @@ RELATION_RATE, RELATION_PER_DAY = 0.1, 0.15
 NEEDS = {"connection": 0.25, "competence": 0.15, "respect": 0.05, "novelty": 0.3}
 
 ACTIONS = ("answer", "clarify", "explore", "share_feeling", "comfort", "celebrate",
-           "apologize", "make_peace", "set_boundary", "respect_boundary", "disagree")
+           "apologize", "make_peace", "set_boundary", "respect_boundary", "disagree",
+           "bring_up")
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,7 @@ SAYS_YES, SPEAKS_UP = .3, .5  # how much she must be drawn to someone to accept,
 LET_GO = ("withdraw", "boundary", "goodbye")
 # After being asked to stop, LYA does not press with questions or her own feelings.
 WITHDRAWN_FOR, BOUNDARY_FOR = 6 * HOUR, 14 * DAY
-PRESSING = ("explore", "share_feeling", "clarify")
+PRESSING = ("explore", "share_feeling", "clarify", "bring_up")
 AGAINST = .4  # how much something must go against what she stands for before she says so
 UNCLEAR = .4  # below this certainty a message may always be asked about
 
@@ -122,7 +123,7 @@ EXPRESSION = {
     "answer": (.5, .5), "clarify": (.4, .4), "explore": (.6, .6), "share_feeling": (1.0, .9),
     "comfort": (.7, .7), "celebrate": (1.0, 1.0), "apologize": (.6, .5),
     "make_peace": (.7, .6), "set_boundary": (.5, .4), "respect_boundary": (.2, .15),
-    "disagree": (.7, .7),
+    "disagree": (.7, .7), "bring_up": (.6, .6),
 }
 
 UNIT = ("novelty", "relevance", "certainty", "controllability", "social_significance", "expectedness")
@@ -154,8 +155,10 @@ class Feeling:
     since: float
 
 
-# What a thought of hers can be about; "want" is something she means to do or talk about.
-ABOUT = ("them", "us", "self", "want")
+# What a thought of hers can be about: "view" is what she likes or thinks of anything in
+# the world, "want" something she means to do or talk about.
+ABOUT = ("them", "us", "self", "view", "want")
+HER_OWN = ("self", "view")
 GIVEN_UP = .35  # a belief less sure than this is no longer held
 WANTS, WANT_LASTS = 3, 21 * DAY
 
@@ -181,6 +184,7 @@ class Memory:
     about: str = "them"  # for reflections, one of ABOUT
     doubts: list = field(default_factory=list)  # events that speak against it
     first: float = 0.0  # how sure she was when it first came to her
+    raised: bool = False  # a want she has brought up
     basis: int = 0  # how many events it first rested on
 
 
@@ -215,6 +219,7 @@ class Relation:
     may_reach: bool = True  # whether she may write first
     reached: float | None = None  # when she last did
     unanswered: bool = False
+    just_raised: bool = False  # she brought something up, and now it is their turn
 
 
 # What she goes by when guessing how a reply will be taken: the message, what she did, the usual.
@@ -532,6 +537,7 @@ class Mind:
             self.memories[new.id] = new
             old = self.memories.get(fact.get("replaces"))
             if (old and old.person == person and old.id != new.id
+                    and old.kind != "reflection"  # what she thinks changes by evidence, not by being told
                     and not (old.kind == "said" and new.kind == "guess")):
                 old.replaced_by = new.id
         for used in event.get("recalled", ()):
@@ -575,16 +581,30 @@ class Mind:
             belief.replaced_by = number
 
     def beliefs(self, person, most=4):
-        """What she has come to think about them, the two of them and herself, surest first."""
+        """What she has come to think, surest first: as much of her own as of them and the two of them."""
         held = [m for m in self.memories.values() if m.person == person and m.kind == "reflection"
                 and m.about != "want" and not m.replaced_by]
+        held.sort(key=lambda m: (-m.confidence, -m.time, m.id))
+        return [*[m for m in held if m.about not in HER_OWN][:most], *self.stands(person, most)]
+
+    def stands(self, person, most=4):
+        """What she has come to like, think and know of herself."""
+        held = [m for m in self.memories.values() if m.person == person and m.about in HER_OWN and not m.replaced_by]
         return sorted(held, key=lambda m: (-m.confidence, -m.time, m.id))[:most]
 
+    def topic(self, person):
+        """What she would bring up next: the want that has waited longest, each only once.
+
+        Not one from before a boundary they set: it may be the very thing they meant.
+        """
+        since = max((number for number, _, _ in self.relation(person).boundaries), default=0)
+        return next((m for m in reversed(self.wants(person)) if not m.raised and m.event > since), None)
+
     def wants(self, person):
-        """What she means to do or talk about with them, newest first."""
+        """What she means to do or talk about with them: first what she has not brought up, newest first."""
         open_ = [m for m in self.memories.values() if m.person == person and m.about == "want"
                  and not m.replaced_by and self.time - m.time < WANT_LASTS]
-        return sorted(open_, key=lambda m: (-m.time, m.id))[:WANTS]
+        return sorted(open_, key=lambda m: (m.raised, -m.time, m.id))[:WANTS]
 
     # ---- writing first -------------------------------------------------------
 
@@ -592,7 +612,7 @@ class Mind:
         """How much she wants to write to them herself."""
         relation = self.relation(person)
         close = max(relation.values["intimacy"], relation.romance.heart)
-        return (.5 * self.needs["connection"] + .3 * close + .2 * bool(self.wants(person))
+        return (.5 * self.needs["connection"] + .3 * close + .2 * bool(self.topic(person))
                 + .15 * (relation.romance.stage == "together") - .5 * relation.values["conflict"])
 
     def would_reach(self, person):
@@ -615,6 +635,13 @@ class Mind:
         relation.reached, relation.unanswered = self.time, True
         relation.last_action = relation.foresees = None  # what they say next is not about the reply before
         self.needs["connection"] = clip(self.needs["connection"] - .1)
+        self._raise(event)
+
+    def _raise(self, event):
+        want = self.memories.get(event["decision"].get("want"))
+        self.relation(event["person"]).just_raised = event["decision"]["action"] in ("bring_up", "reach_out")
+        if want and want.person == event["person"]:
+            want.raised = True
 
     # ---- remembering -------------------------------------------------------
 
@@ -654,6 +681,9 @@ class Mind:
         if self.time < max([relation.withdrawn_until, *(until for _, _, until in relation.boundaries)]):
             unclear = reading["certainty"] < UNCLEAR
             allowed = tuple(a for a in allowed if a not in PRESSING or a == "clarify" and unclear)
+        topic = self.topic(person)
+        if not topic or relation.just_raised:
+            allowed = tuple(a for a in allowed if a != "bring_up")
         pull = {
             "clarify": .5 * (1 - reading["certainty"]),
             "explore": .25 * now["curiosity"] * t["curiosity"] + .1 * self.needs["novelty"],
@@ -672,6 +702,11 @@ class Mind:
         if "clarify" in allowed and reading["certainty"] < UNCLEAR:
             scores["clarify"] = max(scores["clarify"], .4 + pull["clarify"])
         against = reading.get("against", 0.0)
+        if ("bring_up" in allowed and reading["act"] == "chat" and against < AGAINST
+                and self.signal(event) in ("none", "flirt") and reading["their_feeling"] > -.3
+                and reading["certainty"] >= UNCLEAR):
+            # Small talk leaves room for what she has on her mind, more so the more her own way she goes.
+            scores["bring_up"] = .4 + .4 * t["independence"] - .3 * reading["novelty"]
         # An insult calls for a boundary, which is standing up for herself already.
         if "disagree" in allowed and reading["act"] != "insult" and against >= AGAINST and reading["certainty"] >= UNCLEAR:
             scores["disagree"] = 1.5 * against * (.6 + .5 * t["assertiveness"])
@@ -695,7 +730,9 @@ class Mind:
         share, most = EXPRESSION[action]
         felt = max(.3 * now[e] + .7 * due[e] for e in now)  # others' doing shows little here
         show = min(most, felt * share * (.5 + .5 * t["extraversion"]))
-        return {"action": action, "expression": round(show, 3), "romance": self._choose_love(event, action),
+        topic = self.topic(event["person"]) if action == "bring_up" else None
+        return {"action": action, "expression": round(show, 3), "want": topic.id if topic else None,
+                "romance": self._choose_love(event, action),
                 "scores": {a: round(s, 3) for a, s in scores.items() if s}}
 
     def foresee(self, person, action):
@@ -722,6 +759,7 @@ class Mind:
     def acted(self, event):
         relation, action = self.relation(event["person"]), event["decision"]["action"]
         relation.last_action = action
+        self._raise(event)
         romance, choice = relation.romance, event["decision"].get("romance")
         if choice and not romance.minor:
             romance.asked = choice == "confess"

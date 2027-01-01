@@ -209,6 +209,7 @@ class Post:
             except (LanguageError, Refused, ValueError, sqlite3.Error, OSError) as error:
                 print(f"did not write: {type(error).__name__}", file=sys.stderr, flush=True)
                 self.rest[user] = time.monotonic() + REST
+                sent = sent or isinstance(error, TimeoutError)  # it may have arrived
                 if event and not sent:  # never said, and by the time it could be it may not fit
                     with contextlib.suppress(sqlite3.Error):
                         self.lya.forget([event["id"]])
