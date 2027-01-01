@@ -105,8 +105,9 @@ ACTS = {
 }
 LET_GO = ("withdraw", "boundary", "goodbye")
 # After being asked to stop, LYA does not press with questions or her own feelings.
-HOLD_BACK = {"withdraw": 6 * HOUR, "boundary": 14 * DAY}
-PRESSING = ("explore", "share_feeling")
+WITHDRAWN_FOR, BOUNDARY_FOR = 6 * HOUR, 14 * DAY
+PRESSING = ("explore", "share_feeling", "clarify")
+UNCLEAR = .4  # below this certainty a message may always be asked about
 
 # How much of a feeling an action lets out, and the most it may ever let out.
 EXPRESSION = {
@@ -169,8 +170,8 @@ class Relation:
     nudge: dict = field(default_factory=dict)  # the network's say on the message at hand
     messages: int = 0
     last_time: float | None = None
-    hold_back_until: float = 0.0
-    boundaries: list = field(default_factory=list)  # (event, their words)
+    withdrawn_until: float = 0.0
+    boundaries: list = field(default_factory=list)  # (event, their words, holding back until)
 
 
 class Mind:
@@ -183,6 +184,8 @@ class Mind:
         self.relations = {}
         self.memories = {}
         self.weights = None
+        self.version = None  # which training the weights come from
+        self.trained = {}  # training event -> that event
         self.spent = {}  # what -> [(when, how much)] over the last day
 
     # ---- time -------------------------------------------------------------
@@ -196,7 +199,8 @@ class Mind:
             for f in self.feelings:
                 f.since -= self.time - now
             for relation in self.relations.values():
-                relation.hold_back_until -= self.time - now
+                relation.withdrawn_until -= self.time - now
+                relation.boundaries = [(i, words, t - self.time + now) for i, words, t in relation.boundaries]
             for m in self.memories.values():
                 m.time = min(m.time, now)
             self.spent = {what: [(t - self.time + now, x) for t, x in past]
@@ -281,12 +285,13 @@ class Mind:
             if change:
                 grown[trait] = change
         self._remember(event, max(felt.values(), default=0.0))
-        if reading["act"] in HOLD_BACK and sure >= .4:
-            relation.hold_back_until = max(relation.hold_back_until, self.time + HOLD_BACK[reading["act"]])
-        if reading["act"] == "boundary" and sure >= .4:
-            relation.boundaries = [*relation.boundaries, (event["id"], event["text"][:200])]
-        if reading["act"] == "release":
-            relation.hold_back_until = 0.0
+        if reading["act"] == "withdraw" and sure >= UNCLEAR:
+            relation.withdrawn_until = self.time + WITHDRAWN_FOR
+        if reading["act"] == "boundary" and sure >= UNCLEAR:
+            until = self.time + BOUNDARY_FOR if reading.get("stop_asking") else 0.0
+            relation.boundaries = [*relation.boundaries, (event["id"], event["text"][:200], until)]
+        if reading["act"] == "release" and sure >= UNCLEAR:
+            relation.withdrawn_until = 0.0
             relation.boundaries = [b for b in relation.boundaries if b[0] not in reading.get("lifts", ())]
         relation.messages += 1
         relation.last_time = self.time
@@ -418,8 +423,9 @@ class Mind:
         act, relation = ACTS[reading["act"]], self.relation(person)
         now, due, bond, t = self.emotions(), self.emotions(person), relation.values, self.traits
         allowed = ("respect_boundary",) if reading["act"] in LET_GO else ACTIONS
-        if self.time < relation.hold_back_until:
-            allowed = tuple(a for a in allowed if a not in PRESSING)
+        if self.time < max([relation.withdrawn_until, *(until for _, _, until in relation.boundaries)]):
+            unclear = reading["certainty"] < UNCLEAR
+            allowed = tuple(a for a in allowed if a not in PRESSING or a == "clarify" and unclear)
         pull = {
             "clarify": .5 * (1 - reading["certainty"]),
             "explore": .25 * now["curiosity"] * t["curiosity"] + .1 * self.needs["novelty"],
@@ -435,10 +441,10 @@ class Mind:
             # A feeling may choose between fitting responses, not invent an unfitting one.
             scores[action] = (fit + pull.get(action, 0.0) + .2 * relation.habits.get(action, 0.0)
                               if fit else 0.0)
-            if not plain:
-                scores[action] += relation.nudge.get(action, 0.0)
-        if "clarify" in allowed and reading["certainty"] < .4:
+        if "clarify" in allowed and reading["certainty"] < UNCLEAR:
             scores["clarify"] = max(scores["clarify"], .4 + pull["clarify"])
+        if not plain:
+            scores = {a: s + relation.nudge.get(a, 0.0) for a, s in scores.items()}
         return scores
 
     def decide(self, event):
@@ -462,7 +468,13 @@ class Mind:
         if event["kind"] == "lesson":  # counts once it is trained on
             return None
         if event["kind"] == "training":
-            self.weights = event["weights"]
+            # Undoing names the earlier versions, newest first; a deleted one is passed over.
+            if event.get("undo"):
+                self.version = next((i for i in event["before"] if i in self.trained), None)
+            elif network.sound(event["weights"], INPUTS, len(HALF_LIFE) + len(ACTIONS)):
+                self.trained[event["id"]] = event
+                self.version = event["id"]
+            self.weights = self.trained[self.version]["weights"] if self.version else None
             return None
         changed = self.feel(event)
         self.acted(event)

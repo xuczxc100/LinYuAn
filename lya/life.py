@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from . import language, learning
-from .mind import ACTIONS, CORE, HALF_LIFE, LET_GO, Mind, bigrams
+from .mind import ACTIONS, CORE, HALF_LIFE, Mind, bigrams
 
 RECENT = 6  # earlier exchanges shown to the language model
 
@@ -66,8 +66,11 @@ class Lya:
 
     # ---- the record ----------------------------------------------------------
 
-    def events(self, person=None, last=None):
-        where, args = ("WHERE person=?", [person]) if person is not None else ("", [])
+    def events(self, person=None, last=None, kind=None):
+        asked = {"person": person, "kind": kind}
+        args = [v for v in asked.values() if v is not None]
+        where = " AND ".join(f"{k}=?" for k, v in asked.items() if v is not None)
+        where = f"WHERE {where}" if where else ""
         limit = f"LIMIT {int(last)}" if last else ""
         rows = self.db.execute(
             f"SELECT id,time,kind,person,body FROM events {where} ORDER BY id DESC {limit}", args)
@@ -101,13 +104,13 @@ class Lya:
         now = self.clock()
         mind = copy.deepcopy(self.mind)
         mind.pass_time(now)
-        recent = [e for e in self.events(person, 2 * RECENT) if e["kind"] == "message"][-RECENT:]
+        recent = self.events(person, RECENT, "message")
         turns = [{"them": e["text"], "lya": "" if e["reply"] == REMOVED else e["reply"]} for e in recent]
         known = mind.recall(person, text)
         reading = language.read(self.model, {
             "message": text, "recent": turns,
             "known": [{"id": m.id, "text": m.text, "kind": m.kind} for m in known if not m.replaced_by],
-            "boundaries": [{"id": i, "text": words} for i, words in mind.relation(person).boundaries]})
+            "boundaries": [{"id": i, "text": words} for i, words, _ in mind.relation(person).boundaries]})
         event = {"id": self._next_id(), "time": now, "kind": "message", "person": person,
                  "text": text, "reading": reading, "model": self.model.name, "core": CORE}
         recalled = mind.recall(person, " ".join([text, *reading["look_for"]]))
@@ -134,7 +137,7 @@ class Lya:
             "decision": {"action": event["decision"]["action"],
                          "expression": event["decision"]["expression"]},
             "feelings": [{"feeling": e, "strength": round(due[e], 2)} for e in strongest],
-            "boundaries": [words for _, words in relation.boundaries],
+            "boundaries": [words for _, words, _ in relation.boundaries],
             "mood": round(mind.mood, 2),
             "relation": {k: round(v, 2) for k, v in relation.values.items()},
             "character": {k: round(v, 2) for k, v in mind.traits.items()},
@@ -179,15 +182,16 @@ class Lya:
 
     def teach(self, person, number, action=None, feeling=None, strength=None):
         """Tell her what would have been better. It changes nothing until she is trained."""
-        about = next((e for e in self.events(named(person))
-                      if e["id"] == number and e["kind"] == "message"), None)
+        about = next((e for e in self.events(named(person), kind="message") if e["id"] == number), None)
         if about is None:
             raise ValueError("找不到這次對話")
         if action is not None:
             if action not in ACTIONS:
                 raise ValueError("沒有這種回應方式")
-            if about["reading"]["act"] in LET_GO and action != "respect_boundary":
-                raise ValueError("對方想停的時候，她只能尊重，這一點不能教成別的")
+            mind = self.relive(until=number - 1)
+            mind.feel(about)
+            if action not in mind.weigh(about):
+                raise ValueError("你那時想停或設了界線，她不能那樣回應，這一點不能教成別的")
             return self._record("lesson", about["person"], about=number, action=action)
         if feeling not in HALF_LIFE or not isinstance(strength, (int, float)) or not 0 <= strength <= 1:
             raise ValueError("情緒強度要在 0 到 1 之間")
@@ -196,27 +200,24 @@ class Lya:
 
     def train(self):
         """Learn from all lessons. New weights are used only if they do better on unseen ones."""
-        events = self.events()
-        last = next((e for e in reversed(events) if e["kind"] == "training"), None)
-        weights, report = learning.train(events, self.mind.weights, last["learnt_from"] if last else ())
+        using = self.mind.trained.get(self.mind.version)
+        weights, report = learning.train(self.events(), self.mind.weights,
+                                         using["learnt_from"] if using else ())
         if weights:
-            self._record("training", "", weights=weights, learnt_from=report["learnt_from"], report=report)
+            self._record("training", "", weights=weights, learnt_from=report["learnt_from"],
+                         before=self._lineage(), report=report, core=CORE)
         return report
+
+    def _lineage(self):
+        """The version in use and the ones it replaced, newest first."""
+        version = self.mind.version
+        return [version, *self.mind.trained[version]["before"]] if version else []
 
     def untrain(self):
         """Go back to the weights before the last training."""
-        past = [e for e in self.events() if e["kind"] == "training"]
-        if not past or not past[-1]["weights"]:
+        if not self.mind.version:
             return False
-        stack = []
-        for e in past:
-            if e.get("undo"):
-                stack.pop()
-            else:
-                stack.append(e)
-        stack.pop()
-        before = stack[-1] if stack else {"weights": None, "learnt_from": []}
-        self._record("training", "", weights=before["weights"], learnt_from=before["learnt_from"], undo=True)
+        self._record("training", "", undo=True, before=self._lineage()[1:], learnt_from=[])
         return True
 
     # ---- looking inside --------------------------------------------------------
@@ -252,7 +253,7 @@ class Lya:
         themselves said again stays. When in doubt this removes too much, not too little.
         """
         numbers = set(numbers)
-        gone, cleared, changed, lost = set(), set(), [], []
+        gone, touched, cleared, changed, lost = set(), set(), set(), [], []
         known, telltale = {}, {}  # word pairs, kept apart for each person
         for event in self.events():
             person, number = event["person"], event["id"]
@@ -266,7 +267,8 @@ class Lya:
                 continue
             mine, marks = known.setdefault(person, set()), telltale.setdefault(person, set())
             seen = event.get("seen", event.get("recalled", ()))
-            direct = bool(gone & set(event["context"])
+            around = set(event["context"])
+            direct = bool(around & (gone | touched if event["kind"] == "reflection" else gone)
                           or any(m in cleared or int(m.split(".")[0]) in gone for m in seen))
             thoughts = [t["text"] for t in event["reading"].get("thoughts", ())]
             if (number in numbers or event["kind"] == "reflection"
@@ -278,6 +280,7 @@ class Lya:
                 emptied = _scrub(event, direct, marks)
                 if emptied is not None:
                     changed.append(event)
+                    touched.add(number)
                     cleared |= {f"{number}.{i}" for i, _ in emptied}
                     lost += [text for _, text in emptied]
             mine |= _wording(event)
@@ -332,7 +335,8 @@ def _scrub(event, direct, marks):
     Returns the (position, text) of emptied memories, or None if nothing changed.
     """
     before, reading = _body(event), event["reading"]
-    marks = marks - bigrams(event["text"])  # their own words in this message explain themselves
+    own = bigrams(event["text"])
+    marks = marks - own  # their own words in this message explain themselves
     if direct or bigrams(event["reply"]) & marks:
         event["reply"] = REMOVED
     if direct or bigrams(reading["why"]) & marks:
@@ -341,7 +345,8 @@ def _scrub(event, direct, marks):
     emptied = []
     for i, fact in enumerate(reading["facts"]):
         # Emptied, not dropped: the position of a fact is part of its memory's id.
-        if fact["text"] and (direct and fact["kind"] == "guess" or bigrams(fact["text"]) & marks):
+        words = bigrams(fact["text"].replace("對方", ""))
+        if fact["text"] and (direct and (fact["kind"] == "guess" or not words & own) or words & marks):
             emptied.append((i, fact["text"]))
             fact["text"] = ""
     return emptied if _body(event) != before else None

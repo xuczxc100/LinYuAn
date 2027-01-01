@@ -73,6 +73,7 @@ READING = _object(
     why=TEXT,
     look_for={"type": "array", "items": TEXT},
     lifts={"type": "array", "items": {"type": "integer"}},
+    stop_asking={"type": "boolean"},
     facts={"type": "array", "items": _object(
         text=TEXT, kind={"type": "string", "enum": ["said", "guess"]},
         importance=NUMBER, confidence=NUMBER, replaces=TEXT)},
@@ -91,6 +92,7 @@ novelty 新鮮程度；relevance 與 LYA 或這段關係多相關；certainty �
 數值 -1 到 1：
 goal_congruence 這件事對 LYA 是順心還是不順心（LYA 重視：彼此尊重、幫上忙、說實話、對方過得好；別人自己的壞事約 -0.1 到 -0.3，侮辱約 -0.8）；their_feeling 對方此刻的心情。
 
+stop_asking：act 是 boundary，而且對方不想被問問題、被追問或被打擾時為 true；只是不要提某件事或不要某種稱呼時為 false。
 lifts：act 是 release 時，填 boundaries 裡被解除的 id；其他時候給空陣列。
 responsibility：造成這件事的是 self（LYA）、other（對方）或 circumstance（情況）。
 why：一句話說明解讀，並指出還有什麼其他可能。
@@ -159,6 +161,7 @@ def read(model, seen):
                 **{name: _number(raw[name]) for name in UNIT},
                 **{name: _number(raw[name], -1.0) for name in SIGNED},
                 "why": clean(raw["why"], 300),
+                "stop_asking": raw["stop_asking"] is True,
                 "lifts": sorted({b["id"] for b in seen["boundaries"]} & set(raw["lifts"])),
                 "look_for": [clean(word, 40) for word in raw["look_for"][:6]], "facts": facts}
     except (KeyError, TypeError) as error:

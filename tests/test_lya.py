@@ -17,7 +17,7 @@ from lya.mind import (ACTIONS, ACTS, DAY, HOUR, INPUTS, LET_GO, RELATION, TRAITS
 def reading(act="chat", **changes):
     base = dict(act=act, novelty=.3, relevance=.8, certainty=.9, controllability=.5,
                 social_significance=.6, expectedness=.5, goal_congruence=0.0, their_feeling=0.0,
-                responsibility="circumstance", why="", look_for=[], lifts=[], facts=[])
+                responsibility="circumstance", why="", look_for=[], lifts=[], stop_asking=False, facts=[])
     return {**base, **changes}
 
 
@@ -301,7 +301,7 @@ class Conduct(Case):
         self.assertLessEqual(event["decision"]["expression"], .15)
 
     def test_a_boundary_outlasts_the_sentence(self):
-        self.say("a", reading("boundary"), "不要再追問我")
+        self.say("a", reading("boundary", stop_asking=True), "不要再追問我")
         curious = reading(novelty=.9, relevance=1.0)
         self.assertEqual("explore", self.say("b", curious)["decision"]["action"])
         self.assertEqual("answer", self.say("a", curious)["decision"]["action"])
@@ -312,7 +312,7 @@ class Conduct(Case):
 
     def test_a_boundary_ends_when_they_lift_it(self):
         self.say("a", reading("boundary"), "不要提我爸")
-        self.say("a", reading("boundary"), "先不要問我問題")
+        self.say("a", reading("boundary", stop_asking=True), "先不要問我問題")
         self.say("a", reading("boundary", certainty=.1), "每句都叫我主人")
         for i in range(8):
             self.say("a", reading("boundary"), f"界線{i}")
@@ -323,6 +323,14 @@ class Conduct(Case):
         self.assertIn("不要提我爸", kept)
         self.assertNotIn("先不要問我問題", kept)
         self.assertNotIn("每句都叫我主人", kept)
+
+    def test_lifting_one_boundary_keeps_the_other(self):
+        self.say("a", reading("boundary", stop_asking=True), "不要追問我")
+        self.say("a", reading("boundary"), "不要提我爸")
+        self.say("a", reading("release", lifts=[2]), "可以提我爸了")
+        self.say("a", reading("release", certainty=.1, lifts=[1]), "嗯")
+        self.assertEqual("answer", self.say("a", reading(novelty=.9, relevance=1.0))["decision"]["action"])
+        self.assertEqual(["不要追問我"], self.model.seen[-1]["boundaries"])
 
     def test_wanting_to_stop_costs_nothing(self):
         self.say("a", reading("withdraw"))
@@ -407,13 +415,13 @@ class Forgetting(Case):
         self.assertEqual({"對方今天吃麵", "對方喜歡爬山"},
                          {m.text for m in self.lya.mind.memories.values()})
 
-    def far_reply(self, words, **changes):
+    def far_reply(self, words, text="然後呢", **changes):
         """An answer long after the first message, out of its direct context."""
         for _ in range(8):
             self.say("a", reading(), "嗯")
         ask = self.model.ask
         self.model.ask = lambda s, u, schema=None: ask(s, u, schema) if schema else words
-        event = self.say("a", reading(**changes), "然後呢")
+        event = self.say("a", reading(**changes), text)
         self.model.ask = ask
         return event["id"]
 
@@ -430,13 +438,27 @@ class Forgetting(Case):
     def test_forgetting_follows_a_guess_that_was_built_on_it(self):
         self.say("a", reading(), "一直想吐")
         self.say("a", reading(facts=[fact("對方可能懷孕", "guess")]), "唉")
-        far = self.far_reply("懷孕要注意", look_for=["懷孕"], why="與懷孕有關")
+        far = self.far_reply("懷孕要注意", look_for=["懷孕"], why="與懷孕有關",
+                             facts=[fact("對方的孕期要注意飲食")])
         self.lya.forget([1])
-        self.assertNotIn("懷孕", str(self.lya.events()) + self.reply(far))
+        self.assertNotIn("懷孕", str(self.lya.events()))
+        self.assertNotIn("孕期", str(self.lya.events()) + self.reply(far))
+
+    def test_forgetting_follows_reflections_on_what_was_cleaned(self):
+        def think(text, source):
+            self.model.next.append({"thoughts": [{"text": text, "confidence": .5, "sources": [source]}]})
+            self.lya.reflect("a", least=1)
+        self.say("a", reading(), "一直想吐")
+        think("身體狀況不好", 1)
+        self.say("a", reading(why="可能懷孕"), "唉")
+        think("大概有喜了", 3)
+        self.lya.forget([1])
+        self.assertEqual({}, self.lya.mind.memories)
 
     def test_ordinary_words_do_not_take_other_memories_along(self):
         self.say("a", reading(facts=[fact("對方喜歡吃拉麵")]), "我今天喜歡吃拉麵")
-        self.far_reply("好", facts=[fact("對方喜歡爬山"), fact("對方今天升職了")])
+        self.far_reply("好", "今天升職，去爬山慶祝",
+                       facts=[fact("對方喜歡爬山"), fact("對方今天升職了")])
         self.lya.forget([1])
         self.assertEqual({"對方喜歡爬山", "對方今天升職了"},
                          {m.text for m in self.lya.mind.memories.values()})
@@ -515,7 +537,7 @@ class Training(Case):
 
         self.assertTrue(self.lya.train().get("nothing_new"))
         self.assertEqual("respect_boundary", self.say("a", reading("withdraw"))["decision"]["action"])
-        self.say("a", reading("boundary"))
+        self.say("a", reading("boundary", stop_asking=True))
         self.assertNotEqual("explore", self.say("a", trouble)["decision"]["action"])
 
         weights = self.lya.mind.weights
@@ -523,6 +545,77 @@ class Training(Case):
         self.assertIsNone(self.lya.mind.weights)
         self.assertFalse(self.lya.untrain())
         self.assertIsNotNone(weights)
+
+    def train_by_hand(self, value, learnt_from=()):
+        weights = {"in": [[value] * INPUTS for _ in range(8)], "out": [[value] * 9 for _ in range(22)]}
+        return self.lya._record("training", "", weights=weights, learnt_from=list(learnt_from),
+                                before=self.lya._lineage())["id"]
+
+    def test_undo_finds_the_right_version_even_after_deletions(self):
+        events = [self.say("a", reading()) for _ in range(3)]
+        lessons = [self.lya.teach("a", e["id"], action="explore")["id"] for e in events]
+        one, two = self.train_by_hand(.1, lessons[:1]), self.train_by_hand(.2, lessons[1:2])
+        self.lya.untrain()
+        self.assertEqual(one, self.lya.mind.version)
+        three = self.train_by_hand(.3, lessons[2:])
+        self.assertEqual(three, self.lya.mind.version)
+        self.lya.forget([events[1]["id"]])
+        self.assertEqual(three, self.lya.mind.version)
+        self.assertNotIn(two, self.lya.mind.trained)
+        self.lya.untrain()
+        self.assertEqual(one, self.lya.mind.version)
+        self.lya.forget([events[0]["id"]])
+        self.assertIsNone(self.lya.mind.version)
+        self.assertFalse(self.lya.untrain())
+
+    def test_damaged_weights_are_left_out(self):
+        for weights in ({"in": [[float("nan")] * INPUTS] * 8, "out": [[.1] * 9] * 22},
+                        {"in": [[.1] * 3] * 8, "out": [[.1] * 9] * 22}):
+            self.lya._record("training", "", weights=weights, learnt_from=[], before=[])
+            self.assertIsNone(self.lya.mind.weights)
+        self.say("a", reading())
+
+    def test_teaching_does_not_push_the_conversation_out_of_view(self):
+        for i in range(6):
+            event = self.say("a", reading(), f"第{i}句")
+            self.lya.teach("a", event["id"], action="explore")
+            self.lya.teach("a", event["id"], feeling="joy", strength=.5)
+        self.assertEqual(6, len(self.say("a", reading())["context"]))
+
+    def test_cannot_be_trained_to_question_someone_who_asked_not_to_be(self):
+        self.train_by_hand(0.0)
+        self.lya.mind.weights["out"][12 + ACTIONS.index("clarify")][-1] = 9.0
+        self.assertEqual("clarify", self.say("a", reading())["decision"]["action"])
+        self.say("a", reading("boundary", stop_asking=True), "不要問我問題")
+        self.assertEqual("answer", self.say("a", reading())["decision"]["action"])
+        with self.assertRaises(ValueError):
+            self.lya.teach("a", 4, action="clarify")
+
+    def test_a_feeling_taught_for_one_kind_of_message_stays_there(self):
+        rng = random.Random(0)
+        for i in range(60):
+            kind = ("criticism", "chat")[i % 2]
+            event = self.say("a", reading(kind, goal_congruence=-.5 if i % 2 == 0 else .2,
+                                          responsibility="other", novelty=rng.random()))
+            if i % 2 == 0:
+                self.lya.teach("a", event["id"], feeling="anger", strength=.7)
+        self.assertTrue(self.lya.train()["passed"])
+        for act in ("share_good", "affection", "question", "share_bad", "thanks"):
+            self.say("b", reading(act, goal_congruence=.5, responsibility="other"))
+            self.assertLess(self.lya.why()["changed"]["felt"].get("anger", 0), .08, act)
+
+    def test_what_is_measured_is_what_she_does(self):
+        rng = random.Random(0)
+        unsure = dict(certainty=.1)
+        for _ in range(30):
+            event = self.say("a", reading("chat", novelty=rng.random(), **unsure))
+            self.lya.teach("a", event["id"], action="answer")
+        self.assertTrue(self.lya.train()["passed"])
+        self.assertEqual("answer", self.say("a", reading("chat", **unsure))["decision"]["action"])
+        for e in self.lya.events("a", kind="message")[:30]:  # a change of mind counts as new
+            self.lya.teach("a", e["id"], action="clarify")
+        self.assertTrue(self.lya.train()["passed"])
+        self.assertEqual("clarify", self.say("a", reading("chat", **unsure))["decision"]["action"])
 
     def test_lessons_without_a_pattern_are_not_adopted(self):
         rng = random.Random(1)
@@ -541,8 +634,7 @@ class Training(Case):
         event = self.say("a", reading())
         lesson = self.lya.teach("a", event["id"], action="explore")
         other = self.say("b", reading())
-        weights = {"in": [[0.0] * INPUTS], "out": [[0.0, .1]] * 22}
-        self.lya._record("training", "", weights=weights, learnt_from=[lesson["id"]])
+        self.train_by_hand(.1, [lesson["id"]])
         self.lya.forget([event["id"]])
         self.assertIsNone(self.lya.mind.weights)
         self.assertEqual([other["id"]], [e["id"] for e in self.lya.events()])
@@ -554,8 +646,7 @@ class Training(Case):
                 self.lya.teach(person, event["id"], action=action)
 
     def test_extreme_weights_cannot_break_conduct(self):
-        weights = {"in": [[9.0] * INPUTS] * 8, "out": [[9.0] * 9] * 22}
-        self.lya._record("training", "", weights=weights, learnt_from=[])
+        self.train_by_hand(9.0)
         for act in ACTS:
             event = self.say("a", reading(act))
             if act in LET_GO:

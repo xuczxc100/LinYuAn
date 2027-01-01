@@ -17,6 +17,15 @@ SHARPNESS = 6.0  # how score differences turn into preferences while training
 FLOOR = 0.02
 
 
+def sound(w, inputs, outputs):
+    """Whether these weights fit this LYA: the right shape, and only ordinary numbers."""
+    def rows(part, width):
+        return all(len(r) == width and all(isinstance(v, (int, float)) and math.isfinite(v) for v in r)
+                   for r in part)
+    return (len(w["in"]) == HIDDEN and len(w["out"]) == outputs
+            and rows(w["in"], inputs) and rows(w["out"], HIDDEN + 1))
+
+
 def log_odds(p):
     p = min(1 - FLOOR, max(FLOOR, p))
     return math.log(p / (1 - p))

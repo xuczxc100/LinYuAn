@@ -82,7 +82,7 @@ def show_memories(lya, person):
     if not found:
         print("還沒有關於你的記憶。")
     relation = lya.mind.relations.get(person)
-    for event, words in relation.boundaries if relation else ():
+    for event, words, _ in relation.boundaries if relation else ():
         print(f"[{event}] 你設的界線　{words}")
 
 
@@ -137,19 +137,19 @@ def teach(lya, person, number, words):
 def show_training(report):
     if "needed" in report:
         return print(f"目前教過 {report['lessons']} 次對話，要 {report['needed']} 次才夠訓練。")
+    if report.get("nothing_new"):
+        return print("上次訓練後沒有新教的內容，維持原樣。")
     print(f"用 {report['lessons']} 次教過的對話訓練，每一次都由沒看過它的權重來評分：")
+    if "fresh" in report:
+        print(f"  其中 {report['fresh']} 次是新教的，用來和現用權重比較")
     print(f"  平均誤差 {report['before']:.3f} → {report['after']:.3f}，"
           f"{report['better']} 次變好，{report['worse']} 次變差")
-    if "against_current" in report:
-        now = report["against_current"]
-        print(f"  新教的 {now['lessons']} 次，和現用權重比：{now['before']:.3f} → {now['after']:.3f}")
     if report["passed"]:
         print(f"已換上新權重。最近 {report['reminders']} 句沒教過的對話裡，"
-              f"有 {report['changed_choices']} 句她會改用不同的回應方式。")
-    elif report.get("nothing_new"):
-        print("上次訓練後沒有新教的內容，維持原樣。")
+              f"有 {report['changed_choices']} 句她會改用不同的回應方式，"
+              f"{report['changed_feelings']} 句的情緒會明顯不同。")
     else:
-        print("沒有明顯變好，維持原來的權重。")
+        print("證據還不夠說明真的變好，維持原來的權重。至少要有 7 次變好且沒有變差才算數。")
 
 
 def chat(lya, person):
@@ -169,7 +169,7 @@ def chat(lya, person):
         elif text.split()[:1] == ["/teach"]:
             try:
                 teach(lya, person, None, text.split()[1:])
-            except ValueError as error:
+            except (ValueError, sqlite3.Error, OSError) as error:
                 print(error)
         elif text:
             try:
