@@ -1,3 +1,0 @@
-{"seed": 5201, "train": 4096, "steps": 1920, "train_accuracy": 0.579345703125, "test_accuracy": 0.3193359375}
-{"seed": 5201, "train": 16384, "steps": 7680, "train_accuracy": 0.50341796875, "test_accuracy": 0.3193359375}
-{"seed": 5201, "train": 65536, "steps": 30720, "train_accuracy": 0.886474609375, "test_accuracy": 0.8583984375}

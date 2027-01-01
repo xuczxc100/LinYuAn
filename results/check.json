@@ -1,0 +1,102 @@
+{
+ "steps": 200,
+ "needed": 0.1,
+ "references": [
+  {
+   "random": 0.0,
+   "always_first_place": -1.1512124669346802,
+   "win_stay_lose_shift": -0.48664265798970247,
+   "omniscient": 1.0,
+   "bayes": 0.7268881575948283,
+   "bayes_no_taste": 0.5634352079896409,
+   "bayes_no_need": 0.1902868351052361,
+   "bayes_told_scene": 0.8935031805542037,
+   "bayes_one_memory_0.0": -0.01716747715458984,
+   "bayes_one_memory_0.02": 0.5555220162360424,
+   "bayes_one_memory_0.05": 0.578961277692013,
+   "bayes_one_memory_0.1": 0.5791987566084438,
+   "bayes_one_memory_0.2": 0.5570131127787682
+  },
+  {
+   "random": 0.0,
+   "always_first_place": -1.1466040603827305,
+   "win_stay_lose_shift": -0.5062568065957739,
+   "omniscient": 1.0,
+   "bayes": 0.7142349614087419,
+   "bayes_no_taste": 0.5592941463983115,
+   "bayes_no_need": 0.1558074731120816,
+   "bayes_told_scene": 0.8827652518789896,
+   "bayes_one_memory_0.0": 0.0042742358786402234,
+   "bayes_one_memory_0.02": 0.5361909072832891,
+   "bayes_one_memory_0.05": 0.5639977848231487,
+   "bayes_one_memory_0.1": 0.5677442984796888,
+   "bayes_one_memory_0.2": 0.5470491061233682
+  },
+  {
+   "random": 0.0,
+   "always_first_place": -1.119725578433252,
+   "win_stay_lose_shift": -0.45816044485780066,
+   "omniscient": 1.0,
+   "bayes": 0.747261630539875,
+   "bayes_no_taste": 0.5947014368612573,
+   "bayes_no_need": 0.23929031197380424,
+   "bayes_told_scene": 0.902644028885606,
+   "bayes_one_memory_0.0": 0.05474988025661586,
+   "bayes_one_memory_0.02": 0.5801758372985655,
+   "bayes_one_memory_0.05": 0.5941607368714066,
+   "bayes_one_memory_0.1": 0.5925644551779888,
+   "bayes_one_memory_0.2": 0.5598624924548313
+  }
+ ],
+ "checks": {
+  "需要人格（看不到偏好）": {
+   "ok": true,
+   "value": 0.12
+  },
+  "需要動機（看不到需求）": {
+   "ok": true,
+   "value": 0.475
+  },
+  "需要心境（只有一套記憶，取最佳遺忘率）": {
+   "ok": true,
+   "value": 0.12
+  },
+  "沒有捷徑": {
+   "ok": true,
+   "value": {
+    "random": 0.0,
+    "always_first_place": -1.12,
+    "win_stay_lose_shift": -0.458
+   }
+  },
+  "答案不偏向某個地點": {
+   "ok": true,
+   "value": 0.264
+  },
+  "四種地點都夠常見": {
+   "ok": true,
+   "value": [
+    0.259,
+    0.249,
+    0.242,
+    0.249
+   ]
+  },
+  "測試偏好沒在訓練出現": {
+   "ok": true,
+   "value": null
+  },
+  "日夜都會出現": {
+   "ok": true,
+   "value": 0.487
+  },
+  "同一種子得到同一世界": {
+   "ok": true,
+   "value": null
+  },
+  "還有進步空間": {
+   "ok": true,
+   "value": 0.714
+  }
+ }
+}
