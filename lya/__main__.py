@@ -69,7 +69,10 @@ def show_state(lya):
 
 
 def show_people(lya, only=None):
-    for person, r in present(lya).relations.items():
+    known = present(lya).relations
+    if not known or only is not None and only not in known:
+        print("還沒有聊過。")
+    for person, r in known.items():
         if only not in (None, person):
             continue
         print(f"{person}（{r.messages} 則）")
@@ -118,6 +121,13 @@ def show_why(lya, number, person):
     print(f"決定：{ACTION[decision['action']]}，流露程度 {decision['expression']:.2f}")
 
 
+def strength(word):
+    try:
+        return float(word)
+    except ValueError:
+        raise ValueError("情緒強度要是 0 到 1 的數字") from None
+
+
 def teach(lya, person, number, words):
     """`安慰`, or `難過 0.6`."""
     actions = {name: a for a, name in ACTION.items()}
@@ -128,7 +138,7 @@ def teach(lya, person, number, words):
     if len(words) == 1 and words[0] in actions:
         lya.teach(person, number, action=actions[words[0]])
     elif len(words) == 2 and words[0] in feelings:
-        lya.teach(person, number, feeling=feelings[words[0]], strength=float(words[1]))
+        lya.teach(person, number, feeling=feelings[words[0]], strength=strength(words[1]))
     else:
         raise ValueError("回應方式：" + "、".join(actions) + "；或情緒加強度：" + "、".join(feelings)
                          + "，例如「難過 0.6」")
@@ -157,7 +167,7 @@ def show_training(report):
 def chosen(lya, person, numbers, everything=False):
     """Which of this person's own events are meant."""
     mine = [e["id"] for e in lya.events(person)]
-    return mine if everything else [i for i in numbers if i in mine]
+    return mine if everything else sorted(set(numbers) & set(mine))
 
 
 def show_forgetting(lya, person, numbers):
@@ -166,6 +176,8 @@ def show_forgetting(lya, person, numbers):
     for i in numbers[:20]:
         what = mine[i].get("text") or ("（你教她的）" if mine[i]["kind"] == "lesson" else "（她的反思）")
         print(f"[{i}] {what}")
+    if len(numbers) > 20:
+        print(f"……還有 {len(numbers) - 20} 筆")
     gone, changed, lost = lya.plan_forgetting(numbers)
     print(f"共 {len(numbers)} 筆，刪除後無法復原。")
     if changed:

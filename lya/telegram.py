@@ -6,6 +6,7 @@
 """
 
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -52,14 +53,17 @@ class Api:
                 return json.load(answer)["result"]
         except urllib.error.HTTPError as error:
             try:
-                detail = json.load(error)
-            except ValueError:
-                detail = {}
+                pause = float(json.load(error)["parameters"]["retry_after"])
+            except (ValueError, KeyError, TypeError, OSError, http.client.HTTPException):
+                pause = 5
             if error.code == 429:
-                time.sleep(min(60, detail.get("parameters", {}).get("retry_after", 5)))
+                time.sleep(min(60, pause))
             if error.code in (400, 401, 403, 404):
-                raise Refused(f"{method}: {error.code} {detail.get('description', '')}") from None
+                raise Refused(f"{method}: {error.code}") from None
             raise OSError(f"{method}: {error.code}") from None
+        except (http.client.HTTPException, ValueError, KeyError, TypeError) as error:
+            # Never pass these on as they are: some carry the address, and so the token.
+            raise OSError(f"{method}: {type(error).__name__}") from None
 
 
 @contextlib.contextmanager
@@ -89,7 +93,7 @@ def printed(show, *args):
     return out.getvalue().strip()
 
 
-def command(lya, person, text):
+def command(lya, person, text, listed):
     name, *words = text.split()
     name = name.split("@")[0]
     if name == "/why":
@@ -117,17 +121,18 @@ def command(lya, person, text):
         chosen = terminal.chosen(lya, person, [int(w) for w in words if w.isdecimal()], everything)
         if not chosen:
             return "沒有可刪除的對話。"
-        if not sure:
+        if not sure or listed.pop(person, None) != chosen:  # only what was just shown
+            listed[person] = chosen
             return (printed(terminal.show_forgetting, lya, person, chosen)
                     + f"\n\n確定的話，輸入：/forget {' '.join(words)} 確定")
         return printed(terminal.forget, lya, chosen)
     return HELP
 
 
-def answer(lya, person, text):
+def answer(lya, person, text, listed):
     try:
         if text.startswith("/"):
-            return command(lya, person, text)
+            return command(lya, person, text, listed)
         return lya.hear(person, text)["reply"]
     except ValueError as error:
         return str(error)
@@ -136,14 +141,8 @@ def answer(lya, person, text):
         return "（我這邊剛剛沒接上，這句不算數，等一下再跟我說一次。）"
 
 
-def send(api, chat, text):
-    for start in range(0, len(text), LONGEST):
-        for attempt in range(4):
-            try:
-                api.call("sendMessage", chat_id=chat, text=text[start:start + LONGEST])
-                break
-            except OSError:
-                time.sleep(2 ** attempt)
+def pieces(text):
+    return [part for i in range(0, len(text), LONGEST) if (part := text[i:i + LONGEST]).strip()]
 
 
 class Post:
@@ -152,18 +151,37 @@ class Post:
     def __init__(self, api, lya, users, folder):
         self.api, self.lya, self.users = api, lya, users
         self.mark = folder / "telegram.next"
-        self.next = int(self.mark.read_text()) if self.mark.exists() else 0
+        try:
+            self.next = int(self.mark.read_text())
+        except (OSError, ValueError):
+            self.next = 0  # Telegram then gives whatever has not been dealt with
+        self.outbox = []  # (chat, text) not delivered yet, oldest first
+        self.listed = {}  # person -> what /forget last showed them
         self.last = {}  # person -> when they last wrote, until thought back over
 
     def round(self, wait=50):
+        self.deliver()
         updates = self.api.call("getUpdates", wait=wait + 15, offset=self.next, timeout=wait,
                                 allowed_updates=["message"])
         for update in updates:
             # Marked before answering: a message that breaks her must not break her forever.
             self.next = update["update_id"] + 1
-            self.mark.write_text(str(self.next))
+            fresh = self.mark.with_suffix(".new")
+            fresh.write_text(str(self.next))
+            os.replace(fresh, self.mark)
             self.receive(update.get("message") or {})
+            self.deliver()
         self.think_back()
+
+    def deliver(self):
+        """Send what is waiting. Without a connection it stays waiting."""
+        while self.outbox:
+            chat, text = self.outbox[0]
+            try:
+                self.api.call("sendMessage", chat_id=chat, text=text)
+            except Refused as error:  # for instance, they blocked the bot
+                print(f"not delivered: {error}", file=sys.stderr, flush=True)
+            self.outbox.pop(0)
 
     def receive(self, message):
         chat, who = message.get("chat", {}), message.get("from", {}).get("id")
@@ -171,22 +189,23 @@ class Post:
             return
         person = str(who)
         if "text" not in message:
-            return send(self.api, chat["id"], "我現在只看得懂文字。")
+            self.outbox.append((chat["id"], "我現在只看得懂文字。"))
+            return
         with typing(self.api, chat["id"]):
-            reply = answer(self.lya, person, message["text"])
+            reply = answer(self.lya, person, message["text"], self.listed)
         self.last[person] = time.monotonic()
-        send(self.api, chat["id"], reply)
+        self.outbox += [(chat["id"], part) for part in pieces(reply)]
 
     def think_back(self):
         for person, when in list(self.last.items()):
             if time.monotonic() - when > QUIET:
                 del self.last[person]
-                with contextlib.suppress(LanguageError, sqlite3.Error, OSError):
+                with contextlib.suppress(LanguageError, ValueError, sqlite3.Error, OSError):
                     self.lya.reflect(person)
 
 
 def main():
-    token = os.environ.get("LYA_TELEGRAM_TOKEN", "")
+    token = os.environ.pop("LYA_TELEGRAM_TOKEN", "").strip()  # not for child processes
     users = {int(x) for x in os.environ.get("LYA_TELEGRAM_USERS", "").split(",") if x.strip().isdecimal()}
     if not token or not users:
         sys.exit("需要設定 LYA_TELEGRAM_TOKEN 和 LYA_TELEGRAM_USERS")

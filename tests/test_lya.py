@@ -490,8 +490,7 @@ class Forgetting(Case):
                     raise sqlite3.OperationalError("disk is full")
                 return real.execute(sql, *args)
         self.lya.db = Full()
-        with self.assertRaises(sqlite3.OperationalError):
-            self.lya.forget([1])
+        self.lya.forget([1])
         self.assertEqual({}, self.lya.mind.memories)
 
     def test_forgetting_a_person_leaves_others(self):
@@ -666,13 +665,15 @@ class Training(Case):
 
 class FakeApi:
     def __init__(self):
-        self.updates, self.sent = [], []
+        self.updates, self.sent, self.trouble = [], [], None
 
     def call(self, method, **params):
         if method == "getUpdates":
             new = [u for u in self.updates if u["update_id"] >= params["offset"]]
             return new
         if method == "sendMessage":
+            if self.trouble:
+                raise self.trouble
             self.sent.append((params["chat_id"], params["text"]))
 
 
@@ -719,7 +720,12 @@ class Telegram(Case):
             self.assertIn(expected, got, text)
             self.assertNotIn("別人", got.replace("別的事", ""))
         self.assertEqual(3, len(self.lya.events()))
-        self.assertIn("已刪除 2 筆", self.write("/forget 1 確定"))
+        self.assertIn("輸入", self.write("/forget 全部 確定"))  # shown first, whatever they type
+        self.model.next.append(reading())
+        self.write("又一句")
+        self.assertIn("又一句", self.write("/forget 全部 確定"))  # not what was shown
+        self.assertEqual(4, len(self.lya.events()))
+        self.assertIn("已刪除 3 筆", self.write("/forget 全部 確定"))
         self.assertEqual(["b"], [e["person"] for e in self.lya.events()])
 
     def test_trouble_is_told_and_counts_for_nothing(self):
@@ -729,8 +735,47 @@ class Telegram(Case):
         self.assertEqual([], self.lya.events())
 
     def test_long_answers_are_split(self):
-        telegram.send(self.api, 7, "長" * 9000)
-        self.assertEqual([4000, 4000, 1000], [len(t) for _, t in self.api.sent])
+        self.assertEqual([4000, 1000], [len(t) for t in telegram.pieces("長" * 4000 + " " * 4000 + "長" * 1000)])
+
+    def test_a_blocked_chat_does_not_stop_her(self):
+        self.api.trouble = telegram.Refused("403")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.write("/state")
+        self.api.trouble = None
+        self.assertTrue(self.write("/state"))
+        self.assertEqual([], self.post.outbox)
+
+    def test_an_answer_waits_for_the_connection(self):
+        self.model.next.append(reading())
+        self.api.trouble = OSError("down")
+        with self.assertRaises(OSError):
+            self.write("嗨")
+        self.api.trouble = None
+        self.post.round()
+        self.assertEqual(1, len(self.api.sent))
+        self.assertEqual(1, len(self.lya.events()))
+
+    def test_a_damaged_mark_does_not_stop_her(self):
+        (pathlib.Path(self.folder) / "telegram.next").write_text("")
+        self.assertEqual(0, self.connect().next)
+
+    def test_odd_answers_from_telegram_are_only_network_trouble(self):
+        import http.client
+        import urllib.error
+        api = telegram.Api("SECRET TOKEN")
+        with self.assertRaises(OSError) as bad:  # an unusable address
+            api.call("getMe")
+        self.assertNotIn("SECRET", str(bad.exception))
+        for trouble in (http.client.IncompleteRead(b""), http.client.BadStatusLine("x")):
+            with mock.patch("urllib.request.urlopen", side_effect=trouble), self.assertRaises(OSError):
+                api.call("getMe")
+        for body in (b"<html>", b"{}", b"[]"):
+            with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(body)), self.assertRaises(OSError):
+                api.call("getMe")
+        busy = urllib.error.HTTPError("u", 429, "", {}, io.BytesIO(b'{"parameters": null}'))
+        with (mock.patch("urllib.request.urlopen", side_effect=busy), mock.patch("time.sleep"),
+              self.assertRaises(OSError)):
+            api.call("getMe")
 
 
 class Terminal(Case):

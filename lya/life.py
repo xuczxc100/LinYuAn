@@ -1,5 +1,6 @@
 """LYA's life: one file of events, and the mind that follows from them."""
 
+import contextlib
 import copy
 import fcntl
 import json
@@ -306,7 +307,8 @@ class Lya:
             self.db.execute("ROLLBACK")
             raise
         self.mind = self.relive()
-        self.db.execute("VACUUM")
+        with contextlib.suppress(sqlite3.Error):  # only tidying: secure_delete has wiped the content
+            self.db.execute("VACUUM")
         return gone, [e["id"] for e in changed]
 
     def forget_person(self, person):
