@@ -11,10 +11,10 @@ import torch
 
 from lya.mind import HOUR, MINUTE, Mind
 
-from .bonds import HELD_OUT, KINDS, MODE, MODES, MUST, REPLIES, SAID, Bonds, said
-from .heart import ASK, DEMAND, REFUSE, Needs, Person, Self, Worth, learn_people, learn_worth, live, surprise
+from .bonds import HELD_OUT, KINDS, MODE, MODES, MUST, REPLIES, SAID, said
+from .heart import ASK, DEMAND, REFUSE, Bonds, Needs, Person, Self, Worth, learn_people, learn_worth, live, surprise
 
-TEST, PAST = 930_000, 30
+TEST, PAST = 940_000, 30
 
 
 class Forgetful(Person):
@@ -180,7 +180,7 @@ def choices(person, worth, base=TEST, test=True, people=300, steps=60):
     ok = MUST[said(own["seen"])].gather(2, own["reply"][..., None])
     return {"own": unease(own), "random": unease(run(lambda me, w: w.any_reply())),
             "best_fixed": min(fixed.values()), "which_fixed": min(fixed, key=fixed.get),
-            "live_rules": unease(run(LiveRules(people))), "without_asking": unease(run(without=(ASK,))),
+            "live_rules": unease(run(LiveRules(people))), "without_asking": unease(run(without=(ASK,))), "without_news": unease(run(news=False)),
             "ask_when_sure": asks(sure <= low), "ask_when_unsure": asks(sure >= high),
             "news_when_sure": own["news"][(sure <= low) & free].mean().item(),
             "news_when_unsure": own["news"][(sure >= high) & free].mean().item(),

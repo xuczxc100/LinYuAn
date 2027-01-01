@@ -101,7 +101,8 @@ def mood(seen):
 class Bonds:
     """一批各自獨立的相處。say() 得到對方的話，answer() 交出她的回應。"""
 
-    def __init__(self, people, seed, test=False, kinds=None):
+    def __init__(self, people, seed, test=False, kinds=None, minds=False):
+        self.minds = minds      # 無故被拒絕時，人會不會在意（E4 之後為真）
         self.rng = torch.Generator().manual_seed(seed)
         allowed = (HELD_OUT if test else ~HELD_OUT).nonzero().squeeze(1) if kinds is None else torch.tensor(kinds)
         self.kind = allowed[torch.randint(len(allowed), (people,), generator=self.rng)]
@@ -118,6 +119,10 @@ class Bonds:
         told = torch.where(tells, self.phase + 1, 0)
         gap = (torch.rand(people, generator=self.rng) < LONG_GAP).long()
         phase = draw(MOVE[self.kind, reply, self.phase], self.rng)
+        if self.minds:
+            provoked = (said(self.seen)[:, None] == torch.tensor([SAID.index(x) for x in ("demand", "harsh", "stop")])).any(1)
+            upset = (reply == REPLIES.index("refuse")) & ~provoked & (torch.rand(people, generator=self.rng) < .4)
+            phase = torch.where(upset, PHASES.index("strained"), phase)
         self.phase = torch.where(gap == 1, draw(GAP[phase], self.rng), phase)
         return told, gap
 
@@ -125,9 +130,9 @@ class Bonds:
         return draw(MUST[said(self.seen)].float(), self.rng)
 
 
-def meet(people, seed, test=False, steps=STEPS, kinds=None):
+def meet(people, seed, test=False, steps=STEPS, kinds=None, minds=False):
     """隨機回應之下的相處紀錄。"""
-    world = Bonds(people, seed, test, kinds)
+    world = Bonds(people, seed, test, kinds, minds)
     keep = {n: [] for n in ("seen", "reply", "told", "gap", "phase")}
     for _ in range(steps):
         phase, seen = world.phase, world.say()

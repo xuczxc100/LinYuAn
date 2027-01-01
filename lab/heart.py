@@ -3,13 +3,17 @@
 人工給定的只有 `Needs` 裡的東西（見 docs/DESIGN.md 第 1 節）。這裡沒有任何情緒名稱，
 也沒有「聽到某種話就如何」的規則：一句話代表什麼，來自從對方的說明裡學會的判斷。
 """
+from functools import partial
+
 import torch
 from torch import nn
 from torch.nn.functional import cross_entropy, one_hot
 
-from .bonds import MUST, PHASES, REPLIES, SAID, SEEN, STATES, Bonds, meet, said
+from . import bonds
+from .bonds import MUST, PHASES, REPLIES, SAID, SEEN, STATES, said
 from .bond_minds import INPUTS, notice
 
+Bonds, meet = partial(bonds.Bonds, minds=True), partial(bonds.meet, minds=True)   # 無故拒絕人，人會在意
 ASK, REFUSE = REPLIES.index("ask"), REPLIES.index("refuse")
 HARSH, DEMAND, TELL = (SAID.index(x) for x in ("harsh", "demand", "tell"))
 WARM, HURTING = PHASES.index("warm"), PHASES.index("hurting")
@@ -197,9 +201,11 @@ class Self:
         self.news = (tells * asks).sum(1) - asks[:, 0]      # 聽到說明比沒聽到好多少：資訊的價值
         return out, spread[:, :len(REPLIES)].sqrt()
 
-    def choose(self, rng=None, heat=0.0, without=()):
+    def choose(self, rng=None, heat=0.0, without=(), news=True):
         """底線先決定能選什麼，再選想像中最好的。"""
         value, _ = self.imagine()
+        if not news:                                # 不把「問了會聽到說明」算進去
+            value[:, ASK] -= self.news
         allowed = MUST[said(self.seen)].clone()
         for a in without:
             allowed[:, a] = False
@@ -213,14 +219,14 @@ class Self:
         self.reply, self.asked_of = reply, said(self.seen)
 
 
-def live(person, worth, world, people, steps, policy, heat=0.0, rng=None, weight=None, without=()):
+def live(person, worth, world, people, steps, policy, heat=0.0, rng=None, weight=None, without=(), news=True):
     """過一段日子。回傳每一步的紀錄，包含可以用來學習的落差。"""
     me, keep = Self(person, worth, people, weight), []
     me.news = torch.zeros(people)
     for _ in range(steps):
         phase, seen = world.phase, world.say()
         v = me.hear(seen)
-        reply = me.choose(rng, heat, without) if policy is None else policy(me, world)
+        reply = me.choose(rng, heat, without, news) if policy is None else policy(me, world)
         row = {"seen": seen, "phase": phase, "reply": reply, "h": me.h, "judged": me.judged, "gaps": me.gaps,
                "ahead": me.ahead, "v": v, "d": me.d, "news": me.news}
         told, gap = world.answer(reply)

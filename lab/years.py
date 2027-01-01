@@ -13,9 +13,9 @@ from torch import nn
 from torch.nn.functional import cross_entropy, one_hot
 
 from .bond_minds import miss, notice
-from .bonds import KINDS, MODE, MODES, REPLIES, Bonds, meet
+from .bonds import KINDS, MODE, MODES, REPLIES
 from .check_heart import REFUSE, after, line, then
-from .heart import NEEDS, Needs, Person, Worth, live
+from .heart import NEEDS, Bonds, Needs, Person, Worth, live, meet
 
 NEW = [k for k in range(KINDS) if MODES[MODE[k]] in ("private", "tired")]
 OLD = [k for k in range(KINDS) if k not in NEW]
