@@ -9,6 +9,7 @@ What is given and not learnt: the four needs in `_hear` and `_reply`, how they g
 heal, the names in `named`, and how character follows from what moved her.
 """
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -72,6 +73,8 @@ def _clip(x, low=0.0, high=1.0):
 class Weights:
     """What was learnt, as plain lists. Never changed, so copies of a mind share it."""
 
+    version = "made by hand"
+
     def __deepcopy__(self, _):
         return self
 
@@ -81,7 +84,10 @@ class Weights:
 
     @classmethod
     def load(cls):
-        return cls(json.loads(Path(__file__).with_name("heart.json").read_text()))
+        raw = Path(__file__).with_name("heart.json").read_bytes()
+        weights = cls(json.loads(raw))
+        weights.version = hashlib.sha256(raw).hexdigest()[:8]
+        return weights
 
     def remember(self, h, seen, reply, gap):
         """One step of the memory of a person (a GRU)."""
@@ -150,10 +156,10 @@ class Heart:
         fill[1] = _clip(.1 * ahead, -.1, .1)
         return [_clip(g - f) for g, f in zip(gaps, fill)], ahead
 
-    def _reply(self, before, after, gaps, long=None):
+    def _reply(self, before, after, gaps, pace=1.0):
         learnt = sum(p * (math.log(max(p, 1e-12)) - math.log(max(q, 1e-12))) for p, q in zip(after, before))
         fill = [_clip(.3 * learnt, 0, .2), 0.0, 0.0, 0.0]
-        return [_clip(g + grow * (long or 1.0) - f) for g, grow, f in zip(gaps, GROWS, fill)]
+        return [_clip(g + grow * pace - f) for g, grow, f in zip(gaps, GROWS, fill)]
 
     def pain(self, gaps):
         return sum(w * g * g for w, g in zip(self.weight, gaps))
@@ -164,14 +170,21 @@ class Heart:
         """Take in a message. Returns what it stirred, need by need, and how things look from here."""
         bond, w = self.bond(person), self.w
         self._grow_up(time)
-        was = None if bond.reply is None else (bond.before, bond.expected)
-        alone = self.gaps                    # where time by itself would have brought her
+        was = None
+        # Time passes once, however many people she talks with.
+        since = 0.0 if self.time is None else time - self.time
+        pace = 0.0 if self.time is None else 1.0 if since < APART else LONG * max(1.0, since / DAY)
+        alone = [_clip(g + grow * pace) for g, grow in zip(self.gaps, GROWS)]   # where time alone would bring her
         if bond.reply is not None:
-            long = None if time - bond.time < APART else LONG * max(1.0, (time - bond.time) / DAY)
-            h = w.remember(bond.h, bond.seen, bond.reply, 1 if long else 0)
-            alone = [_clip(g + grow * (long or 1.0)) for g, grow in zip(self.gaps, GROWS)]
-            self.gaps = self._reply(w.expects(bond.h), w.expects(h), self.gaps, long)
+            # Compared with how things stood just before this, so what others stirred is not put down to this person.
+            was = [g * g for g in self.gaps], w.worth(
+                _times(w.worth_of_person_weight, bond.h), bond.seen, bond.judged, self.gaps, bond.ahead)
+            h = w.remember(bond.h, bond.seen, bond.reply, 1 if time - bond.time >= APART else 0)
+            self.gaps = self._reply(w.expects(bond.h), w.expects(h), self.gaps, pace)
             bond.h = h
+        else:
+            self.gaps = alone
+        self.time = time
         chance, judged = w.expects(bond.h), w.judge(bond.h, seen)
         self.gaps, bond.ahead = self._hear(seen, chance, judged, self.gaps, bond.ahead, bond.seen, bond.reply)
         expected = w.worth(_times(w.worth_of_person_weight, bond.h), seen, judged, self.gaps, bond.ahead)
@@ -179,7 +192,7 @@ class Heart:
         felt = [a - b + GAMMA * v - u for a, b, v, u in zip(was[0], pain, expected, was[1])] if was else [0.0] * 4
         if was:
             bond.moved = [m + abs(a * a - b) for m, a, b in zip(bond.moved, alone, pain)]
-        bond.seen, bond.judged, bond.before, bond.expected, bond.time = seen, judged, pain, expected, time
+        bond.seen, bond.judged, bond.time = seen, judged, time
         return {"felt": dict(zip(NEEDS, felt)), "outlook": sum(
             k * (v - p) for k, v, p in zip(self.weight, expected, pain)), "means": dict(zip(PHASES, judged)),
             "expected": chance[seen], "gaps": dict(zip(NEEDS, self.gaps))}
@@ -223,7 +236,9 @@ class Heart:
                 share = min(1 / len(stirred), 1 / CROWD)
                 pull = [sum(share * (len(NEEDS) * b.moved[i] / sum(b.moved) - self.weight[i]) for b in stirred)
                         for i in range(len(NEEDS))]
-                self.weight = [w + STEP * p for w, p in zip(self.weight, pull)]
+                # With few people around, the rest of her is still who she was born as.
+                rest = 1 - share * len(stirred)
+                self.weight = [w + STEP * (p + rest * (1 - w)) for w, p in zip(self.weight, pull)]
             for b in self.bonds.values():
                 b.moved = [0.0] * len(NEEDS)
         self.day = day if self.day is None else max(day, self.day)

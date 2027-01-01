@@ -388,7 +388,7 @@ class Mind:
         plain = self._arouse(reading, relation, surprise, signal, self.missing(person))
         for e, x in self._echo(event).items():
             plain[e] = 1 - (1 - plain.get(e, 0.0)) * (1 - x)
-        meant = self.meant(person, reading)
+        meant = self.meant(event)
         plain = {e: x * meant if e in UNPLEASANT else x for e, x in plain.items()}
         felt, relation.nudge = plain, dict.fromkeys(ACTIONS, 0.0)
         if self.weights():
@@ -454,14 +454,16 @@ class Mind:
                 "left": together and relation.romance.stage != "together",
                 "plain": plain, "inputs": inputs, "guessed": told["guess"] if told else None}
 
-    def meant(self, person, reading):
+    def meant(self, event):
         """How much of a harsh message counts, by what she has learnt about who says it.
 
         The same words hurt less from someone who is teasing. At least a quarter always counts.
+        What was lived through stays as it was, whichever core leads now.
         """
-        if not self.leads or reading["act"] not in HURTFUL:
+        led = event.get("led", self.leads and "decision" not in event)
+        if not led or not self.heart or event["reading"]["act"] not in HURTFUL:
             return 1.0
-        means = self.sense[person]["means"]
+        means = self.sense[event["person"]]["means"]
         return .25 + .75 * clip(means["hurting"] + means["strained"])
 
     def _arouse(self, r, relation, surprise, signal, missed):

@@ -111,9 +111,9 @@ def imprint(run):
 
 
 def mature(weight, imprints):
-    """人格慢慢改變：常被牽動的需求變得更重要。總和固定，而且每個人的份量有上限。"""
+    """人格慢慢改變：常被牽動的需求變得更重要。總和固定，而且每個人的份量有上限；人不夠多時，剩下的份量回到天生的樣子。"""
     share = min(1 / len(imprints), 1 / CROWD)
-    pull = sum(share * (len(NEEDS) * i - weight) for i in imprints)
+    pull = sum(share * (len(NEEDS) * i - weight) for i in imprints) + (1 - share * len(imprints)) * (1 - weight)
     return weight + STEP * pull
 
 

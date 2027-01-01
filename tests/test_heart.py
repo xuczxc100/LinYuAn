@@ -119,6 +119,45 @@ class Learnt(unittest.TestCase):
         self.assertGreater(many[autonomy], kind[autonomy] + .1)
         self.assertLess(one[autonomy] - kind[autonomy], (many[autonomy] - kind[autonomy]) / 2)
 
+    def test_what_someone_else_did_is_not_put_down_to_you(self):
+        def after(others):
+            heart, t = Heart(), 1e9
+            for i in range(6):
+                heart.hear("a", look(NICE), t := t + 60)
+                heart.did("a", "answer")
+            for i in range(others):
+                heart.hear("b", look((DEMAND, INSULT)[i % 2]), t := t + 60)
+                heart.did("b", "answer")
+            return heart.hear("a", look(NICE), t + 60)["felt"]
+        alone, hurt = after(0), after(8)
+        for need in NEEDS:
+            self.assertGreater(hurt[need], alone[need] - .1)
+        self.assertFalse({"sadness", "anger"} & set(named(hurt)))
+
+    def test_time_passes_once_however_many_people_there_are(self):
+        def gap(people):
+            heart = Heart()
+            for p in people:
+                heart.hear(p, look(reading()), 1e9)
+                heart.did(p, "answer")
+            for day in range(1, 4):
+                heart.hear("b", look(reading()), 1e9 + day * DAY)
+                heart.did("b", "answer")
+            before = heart.gaps[2]
+            heart.hear("a", look(reading()), 1e9 + 3 * DAY + 60)
+            return heart.gaps[2] - before
+        self.assertLess(gap(["a", "b"]), .1)
+
+    def test_one_person_alone_can_never_remake_her(self):
+        heart, t = Heart(), 1e9
+        for day in range(500):
+            for what in (DEMAND, INSULT, DEMAND):
+                heart.hear("x", look(what), t := t + 60)
+                heart.did("x", "refuse")
+            t = 1e9 + (day + 1) * DAY
+        self.assertAlmostEqual(sum(heart.weight), 4, places=6)
+        self.assertTrue(all(.79 < w < 1.61 for w in heart.weight), heart.weight)
+
     def test_imagining_changes_nothing(self):
         heart = Heart()
         heart.hear("a", look(NICE), 1e9)
@@ -158,6 +197,19 @@ class InALife(unittest.TestCase):
                 with Lya(folder, model, lambda: 1e9, core=core) as lya:
                     lya.hear("a", "hi")
                 self.assertEqual("sense" in model.seen[-1], there)
+
+    def test_changing_what_leads_does_not_rewrite_the_past(self):
+        for first, then in (("lead", "off"), ("off", "lead"), ("lead", "watch")):
+            with tempfile.TemporaryDirectory() as folder:
+                model, now = Script(), [1e9]
+                with Lya(folder, model, lambda: now[0], core=first) as lya:
+                    for what in (NICE, INSULT, SORRY, INSULT):
+                        now[0] += 600
+                        model.next.append(what)
+                        lya.hear("a", "hi")
+                    lived = inside(lya.mind)
+                with Lya(folder, model, lambda: now[0], core=then) as lya:
+                    self.assertEqual(lived, inside(lya.mind))
 
     def test_an_unknown_setting_is_refused(self):
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(ValueError):

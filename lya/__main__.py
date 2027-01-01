@@ -180,7 +180,8 @@ def show_watch(lya, person):
               + ("　".join(f"{FEELING.get(e) or STIRRED[e]} {x:.2f}" for e, x in stirred(s["felt"], s["outlook"]).items()) or "沒什麼起伏")
               + f"　會{WAY[s['would']]}，當時{WAY[s['did']]}")
     same = sum(s["would"] == s["did"] for s in seen)
-    print(f"共 {len(seen)} 句，{same} 句選擇相同。這只是旁觀，不影響她現在怎麼回應。")
+    print(f"共 {len(seen)} 句，{same} 句選擇相同。「會」是核心不受其他規則限制時的選擇；真的主導時，只能從合適的做法裡挑。"
+          "這只是旁觀，不影響她現在怎麼回應。")
 
 
 def strength(word):

@@ -102,15 +102,18 @@ class Lya:
         return (row[0] if row else 0) + 1
 
     def relive(self, until=None):
-        mind = self._new_mind()
-        for event in self.events():
+        events = self.events()
+        mind = self._new_mind(events)
+        for event in events:
             if until is not None and event["id"] > until:
                 break
             mind.live(event)
         return mind
 
-    def _new_mind(self):
-        return Mind(Heart() if self.core != "off" else None, self.core == "lead")
+    def _new_mind(self, events):
+        """The learnt core is also needed to live again through what it once led."""
+        led = self.core != "off" or any(e.get("led") for e in events)
+        return Mind(Heart() if led else None, self.core == "lead")
 
     # ---- living ----------------------------------------------------------------
 
@@ -133,6 +136,8 @@ class Lya:
             "boundaries": [{"id": i, "text": words} for i, words, _ in mind.relation(person).boundaries]})
         event = {"id": self._next_id(), "time": now, "kind": "message", "person": person,
                  "text": text, "reading": reading, "model": self.model.name, "core": CORE}
+        if mind.leads:
+            event["led"] = mind.heart.w.version
         recalled = mind.recall(person, " ".join([text, *reading["look_for"]]))
         event["recalled"] = [m.id for m in recalled]
         recalled, wants = self._in_mind(mind, person, recalled)
@@ -329,9 +334,10 @@ class Lya:
 
     def why(self, number=None):
         """Everything behind one reply: the reading, what it changed and what was weighed."""
-        mind = self._new_mind()
+        events = self.events()
+        mind = self._new_mind(events)
         found = None
-        for event in self.events():
+        for event in events:
             if event["kind"] != "message" or (number and event["id"] != number):
                 mind.live(event)
                 continue

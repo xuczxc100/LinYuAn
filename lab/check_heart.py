@@ -12,7 +12,7 @@ import torch
 from lya.mind import HOUR, MINUTE, Mind
 
 from .bonds import HELD_OUT, KINDS, MODE, MODES, MUST, REPLIES, SAID, said
-from .heart import ASK, DEMAND, REFUSE, Bonds, Needs, Person, Self, Worth, learn_people, learn_worth, live, surprise
+from .heart import ASK, DEMAND, NEEDS, REFUSE, Bonds, Needs, Person, Self, Worth, learn_people, learn_worth, live, surprise
 
 TEST, PAST = 940_000, 30
 
@@ -193,7 +193,7 @@ def choices(person, worth, base=TEST, test=True, people=300, steps=60):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--part", choices=["full", "forgetful", "adopted"], default="full")
+    parser.add_argument("--part", choices=["full", "forgetful", "adopted", "untrained", *(f"without-{n}" for n in NEEDS)], default="full")
     parser.add_argument("--dev", action="store_true")
     args = parser.parse_args()
     torch.set_num_threads(1)
@@ -209,6 +209,16 @@ if __name__ == "__main__":
         torch.save(person.state_dict(), saved)
     if args.part == "forgetful":
         person.__class__ = Forgetful
+    if args.part.startswith("without-"):        # 從頭到尾都不在意這種需求
+        Needs.weight[NEEDS.index(args.part[8:])] = 0
+    if args.part == "untrained":                # 沒學過的感受網路，抽三次
+        draws = []
+        for i in range(3):
+            torch.manual_seed(1000 * (args.seed + 1) + i)
+            worth = Worth().requires_grad_(False)
+            draws.append({"feelings": feelings(person, worth), "foresight": foresight(person, worth), "letdown": letdown(person, worth)})
+        print(json.dumps({"seed": args.seed, "part": "untrained", "draws": draws}))
+        raise SystemExit
     if args.part == "adopted":                  # 拿掉沒過關的資訊價值，用同樣的權重再考一次
         worth = Worth().requires_grad_(False)
         worth.load_state_dict(torch.load(home / f"worth-full-{args.seed}.pt"))
@@ -220,9 +230,10 @@ if __name__ == "__main__":
     if args.part != "forgetful":
         torch.manual_seed(args.seed)
         out["feelings"] = feelings(person, worth, **where)
-        out["foresight"] = foresight(person, worth, **where)
-        out["letdown"] = letdown(person, worth, **where)
-        out["feelings_untrained"] = feelings(person, Worth().requires_grad_(False), **where)
+        if not args.part.startswith("without-"):
+            out["foresight"] = foresight(person, worth, **where)
+            out["letdown"] = letdown(person, worth, **where)
+            out["feelings_untrained"] = feelings(person, Worth().requires_grad_(False), **where)
         out["choices"] = choices(person, worth, **where)
     else:
         with torch.no_grad():
