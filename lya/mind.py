@@ -4,11 +4,14 @@ Nothing here talks to a language model or a disk. The same events always give
 the same mind, so every feeling can be traced to the events behind it, and
 deleting an event removes its effect.
 
-The numbers are hand-set starting values, not trained weights.
+The numbers below are hand-set. A small trained network (network.py) may adjust
+them; its weights arrive as an event, so what came before is not felt again.
 """
 
 import math
 from dataclasses import dataclass, field
+
+from . import network
 
 MINUTE, HOUR, DAY = 60.0, 3600.0, 86400.0
 
@@ -115,6 +118,7 @@ EXPRESSION = {
 UNIT = ("novelty", "relevance", "certainty", "controllability", "social_significance", "expectedness")
 SIGNED = ("goal_congruence", "their_feeling")
 CAUSES = ("self", "other", "circumstance")
+INPUTS = 1 + len(ACTS) + len(UNIT) + len(SIGNED) + len(CAUSES) + len(RELATION) + 1  # what the network sees
 
 
 def clip(x, low=0.0, high=1.0):
@@ -162,6 +166,7 @@ class Relation:
     expects: float = 0.0  # how well the next exchange is expected to go
     habits: dict = field(default_factory=dict)  # action -> learnt worth with this person
     last_action: str | None = None
+    nudge: dict = field(default_factory=dict)  # the network's say on the message at hand
     messages: int = 0
     last_time: float | None = None
     hold_back_until: float = 0.0
@@ -177,6 +182,7 @@ class Mind:
         self.traits = dict(TRAITS)
         self.relations = {}
         self.memories = {}
+        self.weights = None
         self.spent = {}  # what -> [(when, how much)] over the last day
 
     # ---- time -------------------------------------------------------------
@@ -238,7 +244,16 @@ class Mind:
         sure = reading["certainty"]
         surprise = reading["goal_congruence"] - relation.expects
 
-        felt = self._arouse(reading, relation, surprise)
+        inputs = [1.0, *(float(reading["act"] == a) for a in ACTS), *(reading[n] for n in UNIT + SIGNED),
+                  *(float(reading["responsibility"] == c) for c in CAUSES),
+                  *relation.values.values(), self.mood]
+        plain = self._arouse(reading, relation, surprise)
+        felt, relation.nudge = plain, dict.fromkeys(ACTIONS, 0.0)
+        if self.weights:
+            feelings, actions = network.run(self.weights, inputs, len(HALF_LIFE))
+            felt = {e: network.nudged(plain.get(e, 0.0), n) for e, n in zip(HALF_LIFE, feelings)}
+            felt = {e: x for e, x in felt.items() if x > .03}
+            relation.nudge = dict(zip(ACTIONS, actions))
         if reading["act"] == "apology":
             for f in self.feelings:
                 if f.person == person and f.emotion in ("anger", "disappointment", "disgust"):
@@ -275,7 +290,8 @@ class Mind:
             relation.boundaries = [b for b in relation.boundaries if b[0] not in reading.get("lifts", ())]
         relation.messages += 1
         relation.last_time = self.time
-        return {"felt": felt, "relation": moved, "traits": grown, "surprise": surprise}
+        return {"felt": felt, "relation": moved, "traits": grown, "surprise": surprise,
+                "plain": plain, "inputs": inputs}
 
     def _arouse(self, r, relation, surprise):
         t, bond = self.traits, relation.values
@@ -396,8 +412,8 @@ class Mind:
 
     # ---- deciding ----------------------------------------------------------
 
-    def decide(self, event):
-        """Choose what to do and how much feeling to show. Feelings push; limits hold."""
+    def weigh(self, event, plain=False):
+        """Score every action that is allowed now; `plain` leaves the network out."""
         reading, person = event["reading"], event["person"]
         act, relation = ACTS[reading["act"]], self.relation(person)
         now, due, bond, t = self.emotions(), self.emotions(person), relation.values, self.traits
@@ -419,9 +435,17 @@ class Mind:
             # A feeling may choose between fitting responses, not invent an unfitting one.
             scores[action] = (fit + pull.get(action, 0.0) + .2 * relation.habits.get(action, 0.0)
                               if fit else 0.0)
+            if not plain:
+                scores[action] += relation.nudge.get(action, 0.0)
         if "clarify" in allowed and reading["certainty"] < .4:
             scores["clarify"] = max(scores["clarify"], .4 + pull["clarify"])
-        action = max(allowed, key=lambda a: scores[a])
+        return scores
+
+    def decide(self, event):
+        """Choose what to do and how much feeling to show. Feelings push; limits hold."""
+        scores = self.weigh(event)
+        action = max(scores, key=lambda a: scores[a])
+        now, due, t = self.emotions(), self.emotions(event["person"]), self.traits
         share, most = EXPRESSION[action]
         felt = max(.3 * now[e] + .7 * due[e] for e in now)  # others' doing shows little here
         show = min(most, felt * share * (.5 + .5 * t["extraversion"]))
@@ -435,6 +459,11 @@ class Mind:
         """Take in one recorded event completely."""
         if event["kind"] == "reflection":
             return self.reflect(event)
+        if event["kind"] == "lesson":  # counts once it is trained on
+            return None
+        if event["kind"] == "training":
+            self.weights = event["weights"]
+            return None
         changed = self.feel(event)
         self.acted(event)
         return changed

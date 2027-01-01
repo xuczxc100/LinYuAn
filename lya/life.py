@@ -8,8 +8,8 @@ import sqlite3
 import time
 from pathlib import Path
 
-from . import language
-from .mind import CORE, Mind, bigrams
+from . import language, learning
+from .mind import ACTIONS, CORE, HALF_LIFE, LET_GO, Mind, bigrams
 
 RECENT = 6  # earlier exchanges shown to the language model
 
@@ -149,7 +149,10 @@ class Lya:
         person = named(person)
         fresh = []
         for event in self.events(person):
-            fresh = [] if event["kind"] == "reflection" else [*fresh, event]
+            if event["kind"] == "reflection":
+                fresh = []
+            elif event["kind"] == "message":
+                fresh.append(event)
         fresh = fresh[-30:]
         if len(fresh) < least:
             return None
@@ -165,6 +168,56 @@ class Lya:
         self._write(event)
         self.mind = mind
         return thoughts
+
+    # ---- learning --------------------------------------------------------------
+
+    def _record(self, kind, person, **body):
+        event = {"id": self._next_id(), "time": self.clock(), "kind": kind, "person": person, **body}
+        self._write(event)
+        self.mind.live(event)
+        return event
+
+    def teach(self, person, number, action=None, feeling=None, strength=None):
+        """Tell her what would have been better. It changes nothing until she is trained."""
+        about = next((e for e in self.events(named(person))
+                      if e["id"] == number and e["kind"] == "message"), None)
+        if about is None:
+            raise ValueError("找不到這次對話")
+        if action is not None:
+            if action not in ACTIONS:
+                raise ValueError("沒有這種回應方式")
+            if about["reading"]["act"] in LET_GO and action != "respect_boundary":
+                raise ValueError("對方想停的時候，她只能尊重，這一點不能教成別的")
+            return self._record("lesson", about["person"], about=number, action=action)
+        if feeling not in HALF_LIFE or not isinstance(strength, (int, float)) or not 0 <= strength <= 1:
+            raise ValueError("情緒強度要在 0 到 1 之間")
+        return self._record("lesson", about["person"], about=number, feeling=feeling,
+                            strength=float(strength))
+
+    def train(self):
+        """Learn from all lessons. New weights are used only if they do better on unseen ones."""
+        events = self.events()
+        last = next((e for e in reversed(events) if e["kind"] == "training"), None)
+        weights, report = learning.train(events, self.mind.weights, last["learnt_from"] if last else ())
+        if weights:
+            self._record("training", "", weights=weights, learnt_from=report["learnt_from"], report=report)
+        return report
+
+    def untrain(self):
+        """Go back to the weights before the last training."""
+        past = [e for e in self.events() if e["kind"] == "training"]
+        if not past or not past[-1]["weights"]:
+            return False
+        stack = []
+        for e in past:
+            if e.get("undo"):
+                stack.pop()
+            else:
+                stack.append(e)
+        stack.pop()
+        before = stack[-1] if stack else {"weights": None, "learnt_from": []}
+        self._record("training", "", weights=before["weights"], learnt_from=before["learnt_from"], undo=True)
+        return True
 
     # ---- looking inside --------------------------------------------------------
 
@@ -203,6 +256,14 @@ class Lya:
         known, telltale = {}, {}  # word pairs, kept apart for each person
         for event in self.events():
             person, number = event["person"], event["id"]
+            if event["kind"] == "lesson":
+                if number in numbers or event["about"] in gone:
+                    gone.add(number)
+                continue
+            if event["kind"] == "training":  # weights remember what they were trained on
+                if gone & set(event["learnt_from"]):
+                    gone.add(number)
+                continue
             mine, marks = known.setdefault(person, set()), telltale.setdefault(person, set())
             seen = event.get("seen", event.get("recalled", ()))
             direct = bool(gone & set(event["context"])

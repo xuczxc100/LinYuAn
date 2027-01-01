@@ -11,7 +11,7 @@ from unittest import mock
 
 from lya import __main__ as cli, language
 from lya.life import Asleep, Lya
-from lya.mind import (ACTIONS, ACTS, DAY, HOUR, LET_GO, RELATION, TRAITS, TRAIT_REACH, Mind)
+from lya.mind import (ACTIONS, ACTS, DAY, HOUR, INPUTS, LET_GO, RELATION, TRAITS, TRAIT_REACH, Mind)
 
 
 def reading(act="chat", **changes):
@@ -479,6 +479,92 @@ class Forgetting(Case):
         self.assertEqual(0, self.lya.mind.emotions()["anger"])
 
 
+class Training(Case):
+    def teach_taste(self, count, rng, wrong=0.0):
+        """Someone who, when they share trouble, wants questions rather than comfort."""
+        for i in range(count):
+            kind = ("share_bad", "chat", "share_good")[i % 3]
+            event = self.say("a", reading(kind, their_feeling=-.7 if kind == "share_bad" else .3,
+                                          novelty=rng.random(), relevance=rng.uniform(.5, 1)))
+            self.now += HOUR
+            if kind == "share_bad":
+                if rng.random() < wrong:
+                    self.lya.teach("a", event["id"], action=rng.choice(["answer", "celebrate", "apologize"]))
+                else:
+                    self.lya.teach("a", event["id"], action="explore")
+                    self.lya.teach("a", event["id"], feeling="sadness", strength=.7)
+
+    def test_lessons_change_nothing_until_training_and_then_reach_new_messages(self):
+        self.teach_taste(72, random.Random(0))
+        trouble = reading("share_bad", their_feeling=-.7, novelty=.42)
+        self.assertEqual("comfort", self.say("a", trouble)["decision"]["action"])
+        before = self.lya.why()["now"]
+        report = self.lya.train()
+        self.assertTrue(report["passed"], report)
+        self.assertLess(report["after"], report["before"] / 2)
+        self.assertEqual(before, self.lya.mind.emotions())  # the past is not felt again
+        self.now += 3 * DAY
+        event = self.say("a", trouble)
+        self.assertEqual("explore", event["decision"]["action"])
+        self.assertAlmostEqual(.7, self.lya.why()["changed"]["felt"]["sadness"], delta=.12)
+        self.assertEqual("celebrate", self.say("a", reading("share_good", their_feeling=.3))["decision"]["action"])
+        now = inside(self.lya.mind)
+        self.lya.close()
+        self.lya = self.wake()
+        self.assertEqual(now, inside(self.lya.mind))
+
+        self.assertTrue(self.lya.train().get("nothing_new"))
+        self.assertEqual("respect_boundary", self.say("a", reading("withdraw"))["decision"]["action"])
+        self.say("a", reading("boundary"))
+        self.assertNotEqual("explore", self.say("a", trouble)["decision"]["action"])
+
+        weights = self.lya.mind.weights
+        self.assertTrue(self.lya.untrain())
+        self.assertIsNone(self.lya.mind.weights)
+        self.assertFalse(self.lya.untrain())
+        self.assertIsNotNone(weights)
+
+    def test_lessons_without_a_pattern_are_not_adopted(self):
+        rng = random.Random(1)
+        for i in range(30):
+            event = self.say("a", reading(novelty=rng.random()))
+            self.lya.teach("a", event["id"], action=rng.choice(["answer", "explore", "share_feeling", "comfort"]))
+        report = self.lya.train()
+        self.assertFalse(report["passed"], report)
+        self.assertIsNone(self.lya.mind.weights)
+
+    def test_too_few_lessons_do_not_train(self):
+        self.teach_taste(6, random.Random(0))
+        self.assertEqual(2, self.lya.train()["lessons"])
+
+    def test_forgetting_a_lesson_removes_weights_that_learnt_it(self):
+        event = self.say("a", reading())
+        lesson = self.lya.teach("a", event["id"], action="explore")
+        other = self.say("b", reading())
+        weights = {"in": [[0.0] * INPUTS], "out": [[0.0, .1]] * 22}
+        self.lya._record("training", "", weights=weights, learnt_from=[lesson["id"]])
+        self.lya.forget([event["id"]])
+        self.assertIsNone(self.lya.mind.weights)
+        self.assertEqual([other["id"]], [e["id"] for e in self.lya.events()])
+
+    def test_cannot_be_taught_to_push_or_by_someone_else(self):
+        event = self.say("a", reading("withdraw"))
+        for person, action in (("a", "explore"), ("b", "respect_boundary"), ("a", "stalk")):
+            with self.assertRaises(ValueError):
+                self.lya.teach(person, event["id"], action=action)
+
+    def test_extreme_weights_cannot_break_conduct(self):
+        weights = {"in": [[9.0] * INPUTS] * 8, "out": [[9.0] * 9] * 22}
+        self.lya._record("training", "", weights=weights, learnt_from=[])
+        for act in ACTS:
+            event = self.say("a", reading(act))
+            if act in LET_GO:
+                self.assertEqual("respect_boundary", event["decision"]["action"])
+                self.assertLessEqual(event["decision"]["expression"], .15)
+        for x in self.lya.mind.emotions().values():
+            self.assertTrue(0 <= x <= 1)
+
+
 class Terminal(Case):
     def run_cli(self, *args, typed=""):
         self.lya.close()
@@ -496,6 +582,10 @@ class Terminal(Case):
         self.assertIn("找不到", self.run_cli("why", "1", "--as", "b"))
         self.assertIn("心境", self.run_cli("state"))
         self.assertIn("信任", self.run_cli("people"))
+        self.assertIn("教過 1 次", self.run_cli("teach", "1", "安慰", "--as", "a"))
+        self.assertIn("教過 1 次", self.run_cli("teach", "1", "難過", "0.6", "--as", "a"))
+        self.assertIn("才夠訓練", self.run_cli("train"))
+        self.assertIn("沒有訓練過", self.run_cli("train", "--undo"))
         self.model.next.append(reading())
         self.assertIn("LYA：reply", self.run_cli("chat", "--as", "a", typed="嗨\n/why\n/quit\n"))
 
@@ -503,7 +593,8 @@ class Terminal(Case):
         self.say("a", reading())
         for args in (["forget", "--person", "--as", "", "--yes"], ["forget", "1", "--as", "a"],
                      ["forget", "--person", "1", "--as", "a", "--yes"], ["say", " ", "--as", "a"],
-                     ["why", "²"]):
+                     ["why", "²"],
+                     ["teach", "1", "亂教", "--as", "a"], ["teach", "1", "難過", "9", "--as", "a"]):
             with self.assertRaises(SystemExit) as stop, contextlib.redirect_stderr(io.StringIO()):
                 self.run_cli(*args)
             self.assertNotEqual(0, stop.exception.code)

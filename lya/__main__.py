@@ -6,6 +6,10 @@
   python -m lya memories            她記得你什麼
   python -m lya why [編號]          某句回覆背後的原因（預設最近一句）
   python -m lya reflect             回想最近的對話
+  python -m lya teach 編號 安慰      告訴她那次怎樣回應比較好
+  python -m lya teach 編號 難過 0.6  告訴她那次某種情緒該有多強
+  python -m lya train               用教過的例子訓練權重，沒看過的例子也變好才換上
+  python -m lya train --undo        退回上一版權重
   python -m lya forget 編號...      永久刪除某幾次對話和它造成的影響
   python -m lya forget --person     永久刪除和你有關的一切
 """
@@ -17,6 +21,7 @@ import sqlite3
 import sys
 
 from .language import ClaudeCLI, LanguageError
+from .learning import LEAST
 from .life import Asleep, Lya, named
 
 FEELING = {"joy": "開心", "sadness": "難過", "anger": "生氣", "fear": "害怕", "surprise": "驚訝",
@@ -91,6 +96,10 @@ def show_why(lya, number, person):
     event, reading = found["event"], found["event"]["reading"]
     print(f"[{event['id']}] {event['person']}：{event['text']}\nLYA：{event['reply']}\n")
     print(f"她的理解（把握 {reading['certainty']:.2f}）：{reading['why']}")
+    plain, felt = found["changed"]["plain"], found["changed"]["felt"]
+    learnt = {e: felt.get(e, 0) - plain.get(e, 0) for e in {*plain, *felt}}
+    if any(abs(x) > .02 for x in learnt.values()):
+        print("其中訓練帶來的：" + "　".join(f"{FEELING[e]} {x:+.2f}" for e, x in learnt.items() if abs(x) > .02))
     print("這句話引起：" + ("　".join(f"{FEELING[e]} +{x:.2f}" for e, x in found["changed"]["felt"].items()) or "沒有明顯情緒"))
     print("關係變化：" + "　".join(f"{BOND[k]} {v:+.3f}" for k, v in found["changed"]["relation"].items()))
     if found["changed"]["traits"]:
@@ -107,8 +116,44 @@ def show_why(lya, number, person):
     print(f"決定：{ACTION[decision['action']]}，流露程度 {decision['expression']:.2f}")
 
 
+def teach(lya, person, number, words):
+    """`安慰`, or `難過 0.6`."""
+    actions = {name: a for a, name in ACTION.items()}
+    feelings = {name: e for e, name in FEELING.items()}
+    if number is None:
+        mine = [e["id"] for e in lya.events(person) if e["kind"] == "message"]
+        number = mine[-1] if mine else 0
+    if len(words) == 1 and words[0] in actions:
+        lya.teach(person, number, action=actions[words[0]])
+    elif len(words) == 2 and words[0] in feelings:
+        lya.teach(person, number, feeling=feelings[words[0]], strength=float(words[1]))
+    else:
+        raise ValueError("回應方式：" + "、".join(actions) + "；或情緒加強度：" + "、".join(feelings)
+                         + "，例如「難過 0.6」")
+    count = len({e["about"] for e in lya.events() if e["kind"] == "lesson"})
+    print(f"記下了。目前教過 {count} 次對話，{LEAST} 次以上可以執行 train。")
+
+
+def show_training(report):
+    if "needed" in report:
+        return print(f"目前教過 {report['lessons']} 次對話，要 {report['needed']} 次才夠訓練。")
+    print(f"用 {report['lessons']} 次教過的對話訓練，每一次都由沒看過它的權重來評分：")
+    print(f"  平均誤差 {report['before']:.3f} → {report['after']:.3f}，"
+          f"{report['better']} 次變好，{report['worse']} 次變差")
+    if "against_current" in report:
+        now = report["against_current"]
+        print(f"  新教的 {now['lessons']} 次，和現用權重比：{now['before']:.3f} → {now['after']:.3f}")
+    if report["passed"]:
+        print(f"已換上新權重。最近 {report['reminders']} 句沒教過的對話裡，"
+              f"有 {report['changed_choices']} 句她會改用不同的回應方式。")
+    elif report.get("nothing_new"):
+        print("上次訓練後沒有新教的內容，維持原樣。")
+    else:
+        print("沒有明顯變好，維持原來的權重。")
+
+
 def chat(lya, person):
-    print(f"你是 {person}。/why 看原因，/state 看狀態，/quit 離開。\n")
+    print(f"你是 {person}。/why 看原因，/state 看狀態，/teach 教她，/quit 離開。\n")
     while True:
         try:
             text = input("你：").strip()
@@ -121,6 +166,11 @@ def chat(lya, person):
             show_why(lya, None, person)
         elif text == "/state":
             show_state(lya)
+        elif text.split()[:1] == ["/teach"]:
+            try:
+                teach(lya, person, None, text.split()[1:])
+            except ValueError as error:
+                print(error)
         elif text:
             try:
                 print(f"LYA：{lya.hear(person, text)['reply']}\n")
@@ -138,18 +188,19 @@ def main():
     parser = argparse.ArgumentParser(prog="lya", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", nargs="?", default="chat",
-                        choices=["chat", "say", "state", "people", "memories", "why", "reflect", "forget"])
+                        choices=["chat", "say", "state", "people", "memories", "why", "reflect", "teach", "train", "forget"])
     parser.add_argument("rest", nargs="*")
     parser.add_argument("--as", dest="person", default=getpass.getuser(), help="說話的人")
     parser.add_argument("--model", help="語言模型（預設 LYA_MODEL 或 opus）")
     parser.add_argument("--person", dest="everything", action="store_true", help="forget：刪除這個人的一切")
+    parser.add_argument("--undo", action="store_true", help="train：退回上一版權重")
     parser.add_argument("--yes", action="store_true", help="forget：不再詢問")
     args = parser.parse_args()
     if args.command in ("why", "forget") and not all(x.isdecimal() for x in args.rest):
         parser.error("編號要是數字")
     if args.everything and args.rest:
         parser.error("--person 會刪除全部，不能同時指定編號")
-    writing = args.command in ("chat", "say", "reflect", "forget")
+    writing = args.command in ("chat", "say", "reflect", "teach", "train", "forget")
     try:
         args.person = named(args.person)
         with Lya(model=ClaudeCLI(args.model), writing=writing) as lya:
@@ -175,17 +226,27 @@ def run(lya, args):
     elif args.command == "reflect":
         thoughts = lya.reflect(args.person, least=1)
         print("\n".join(t["text"] for t in thoughts or []) or "沒有新的想法。")
+    elif args.command == "teach":
+        number = int(args.rest[0]) if args.rest and args.rest[0].isdecimal() else None
+        teach(lya, args.person, number, args.rest[number is not None:])
+    elif args.command == "train":
+        if args.undo:
+            print("已退回上一版權重。" if lya.untrain() else "目前沒有訓練過的權重。")
+        else:
+            show_training(lya.train())
     elif args.command == "forget":
         mine = {e["id"]: e for e in lya.events(args.person)}
         chosen = list(mine) if args.everything else [int(x) for x in args.rest if int(x) in mine]
         if not chosen:
             return print("沒有可刪除的對話。")
         for i in chosen[:20]:
-            print(f"[{i}] {mine[i].get('text', '（她的反思）')}")
-        _, changed, lost = lya.plan_forgetting(chosen)
+            print(f"[{i}] {mine[i].get('text') or ('（你教她的）' if mine[i]['kind'] == 'lesson' else '（她的反思）')}")
+        gone, changed, lost = lya.plan_forgetting(chosen)
         print(f"共 {len(chosen)} 筆，刪除後無法復原。")
         if changed:
             print(f"她看過這些內容後說的 {len(changed)} 句回覆也會移除。")
+        if any(e["id"] in gone and e["kind"] == "training" for e in lya.events()):
+            print("現用的權重學過這些內容，也會一併退掉，之後可以重新訓練。")
         for text in lost:
             print(f"  一併忘記：{text}")
         if not args.yes and input("確定刪除？輸入 y：").strip() != "y":
